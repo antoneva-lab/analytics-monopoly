@@ -24,11 +24,23 @@ const ACT = {
   blitzWho: (i) => blitzWho(i), blitzAnswer: (k) => blitzAnswer(k),
   next: () => NEXT[st.next] && NEXT[st.next](), invest: (v) => { if (st.phase === 'street') { st.invest = !!v; render(); } },
 };
+// Кожна кнопка діє лише у своїй фазі гри: подвійний клік чи Enter + клік
+// уже не пропустить хід наступного гравця й не запустить зайвий кидок чи рух.
+const ACT_PHASES = {
+  roll: ['roll'], openTask: ['street'], invest: ['street'], sendAnswer: ['task'], playCheat: ['street', 'task'],
+  takeDividend: ['own'], upgradeStreet: ['own'], endTurn: ['result', 'cheat'], next: ['msg'], nextEvent: ['quarter', 'blitz'],
+  afterTrap: ['trap'], chooseStreet: ['choose'], payTax: ['tax'], exposeOpen: ['roll'], exposeWho: ['expose'],
+  exposeAnswer: ['expose'], exposeClose: ['expose'], blitzWho: ['blitz'], blitzAnswer: ['blitz'],
+};
+function actOnce(fn, run) {
+  if (!st || (ACT_PHASES[fn] && !ACT_PHASES[fn].includes(st.phase)) || st.moving) return;
+  run();
+}
 function act(fn, ...args) {
   if (!ACT[fn] || !st) return;
-  if (!isOnline()) return ACT[fn](...args);
+  if (!isOnline()) return actOnce(fn, () => ACT[fn](...args));
   const me = netMe();
-  if (isHost()) { if (netAllowed(me, fn, true)) netRun(me, fn, args); return; }
+  if (isHost()) { if (netAllowed(me, fn, true)) actOnce(fn, () => netRun(me, fn, args)); return; }
   if (!netAllowed(me, fn, false) || Net.busy) return;
   Net.busy = true; clearTimeout(Net.busyT); Net.busyT = setTimeout(() => { Net.busy = false; }, 1500);
   const a = args.map((x) => (typeof x === 'string' ? x.slice(0, 40) : typeof x === 'number' || typeof x === 'boolean' || x === null ? x : null));
@@ -148,7 +160,7 @@ function netOnDoc(snap) {
   Net.hostUid = d.host;
   if (d.status === 'ended') { if (Net.role === 'client') { netLeave(); Net.err = 'Ведучий завершив гру.'; render(); } return; }
   if (Net.role !== 'client') return;
-  if (d.status === 'lobby') { if (st) { st = null; Net.status = 'lobby'; render(); } return; }
+  if (d.status === 'lobby') { if (st) { st = null; Net.status = 'lobby'; if (Net.g) Net.g.presence({ uid: Net.uid, name: Net.me.name || 'Гравець', color: Net.me.color, t: Net.joinT }).catch(() => {}); render(); } return; }
   if (d.status === 'play' && d.state && d.seq > Net.lastSeq) {
     Net.lastSeq = d.seq; Net.busy = false;
     let s; try { s = JSON.parse(d.state); } catch (e) { return; }
@@ -170,7 +182,7 @@ function netOnAct(m) {
   const idx = st.players.findIndex((p) => p.uid && p.uid === uid);
   const fn = m.data.fn, args = Array.isArray(m.data.args) ? m.data.args : [];
   if (!ACT[fn] || idx < 0 || !netAllowed(idx, fn, false)) return;
-  netRun(idx, fn, args.slice(0, 2));
+  actOnce(fn, () => netRun(idx, fn, args.slice(0, 2)));
 }
 // Ведучий записує стан після кожної зміни (з невеликою затримкою, один запис за раз)
 function netPublish(now) {
@@ -208,6 +220,8 @@ function netLobby() {
     const e = { uid, name: String(pr.name || 'Гравець').slice(0, 18), color: Number.isInteger(pr.color) ? pr.color : 0, t: +pr.t || 0, me: !!p.isMe };
     if (!by.has(uid) || by.get(uid).t > e.t) by.set(uid, e);
   }
+  // Себе показуємо завжди, навіть якщо присутність ще не дійшла
+  if (Net.uid && !by.has(Net.uid) && Net.g) by.set(Net.uid, { uid: Net.uid, name: String(Net.me.name || 'Гравець').slice(0, 18), color: Net.me.color | 0, t: Net.joinT, me: true });
   const arr = [...by.values()].sort((a, b) => (b.uid === Net.hostUid) - (a.uid === Net.hostUid) || a.t - b.t);
   const used = new Set();
   arr.forEach((e) => { if (used.has(e.color)) e.color = PALETTE.findIndex((_, j) => !used.has(j)); used.add(e.color); });
@@ -232,6 +246,7 @@ async function netEnd() {
 async function netAgain() {
   if (Net.role !== 'host') return;
   st = null; netLS.del(NET_GAME); Net.status = 'lobby';
+  if (Net.g) Net.g.presence({ uid: Net.uid, name: Net.me.name || 'Гравець', color: Net.me.color, t: Net.joinT }).catch(() => {});
   try { await netDoc(Net.code).set({ status: 'lobby', host: Net.uid, seq: (Net.seq = Math.max(Net.seq + 1, Date.now())), state: '' }); } catch (e) {}
   render();
 }

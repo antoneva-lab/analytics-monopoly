@@ -121,7 +121,8 @@ function cellPos(i) {
 // ───────── Стан ─────────
 let st = null;
 const $ = (s) => document.querySelector(s);
-const save = () => { if (st && st.online) return; try { localStorage.setItem('amono', JSON.stringify(st)); } catch (e) {} };
+let stateRev = 0;
+const save = () => { stateRev++; if (st && st.online) return; try { localStorage.setItem('amono', JSON.stringify(st)); } catch (e) {} };
 const load = () => { try { return JSON.parse(localStorage.getItem('amono') || 'null'); } catch (e) { return null; } };
 
 let setup = {
@@ -1155,6 +1156,10 @@ function openRules() {
 }
 
 document.addEventListener('keydown', (e) => {
+  // Затиснута клавіша чи Enter/пробіл на кнопці не мають запускати дію вдруге: кнопку натискає сам браузер
+  if (e.repeat) return;
+  const tag = document.activeElement && document.activeElement.tagName;
+  if ((e.code === 'Enter' || e.code === 'Space') && (tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY' || tag === 'SELECT')) return;
   if (e.code === 'Escape') { const o = document.querySelector('.overlay'); if (o) { o.remove(); return; } if (st && st.phase !== 'over') return quit(); }
   if (!st || $('.overlay')) return;
   if (st.phase === 'roll' && (e.code === 'Space' || e.code === 'Enter') && document.activeElement.tagName !== 'INPUT') { e.preventDefault(); act('roll'); }

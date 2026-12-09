@@ -45,6 +45,9 @@ window.FB_SHIM = (() => {
       peerFns.forEach((f) => f({ peers: cached, joined: [], left: [], updated: [] }));
     });
     offs.push(() => base.child('presence').off('value', pcb));
+    // Після обриву зв'язку Firebase прибирає присутність (onDisconnect) – відновлюємо її, щойно зв'язок повернувся
+    const reassert = (on) => { if (on && !left && Object.keys(me).length) { meRef.onDisconnect().remove(); meRef.set(me).catch(() => {}); } };
+    connFns.add(reassert); offs.push(() => connFns.delete(reassert));
     const evq = base.child('events').orderByChild('t').startAt(now() - 2000);
     const ecb = evq.on('child_added', (s) => {
       const m = s.val() || {};
