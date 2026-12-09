@@ -35,7 +35,7 @@ function act(fn, ...args) {
   Net.g && Net.g.emit('act', { fn, args: a }).catch(() => {});
 }
 function netRun(idx, fn, args) {
-  if (fn === 'exposeOpen') { exposeOpen(); if (st.phase === 'expose') exposeWho(idx); return; }
+  if (fn === 'exposeOpen') { challenge(idx); return; }
   if (fn === 'exposeWho') return; // в онлайні викривач – завжди той, хто натиснув
   ACT[fn](...args);
 }
@@ -49,7 +49,7 @@ function netPresentUids() {
 function netAllowed(idx, fn, hostSelf) {
   if (!st || idx < 0) return hostSelf && isHost() && netCurAbsent();
   const ch = st.cheat;
-  if (fn === 'exposeOpen') return st.phase === 'roll' && ch && idx !== ch.by && !ch.done;
+  if (fn === 'exposeOpen') return st.phase === 'roll' && !!st.lastClaim && idx !== st.lastClaim.by;
   if (fn === 'exposeAnswer') return st.phase === 'expose' && ch && ch.accuser === idx;
   if (fn === 'exposeClose') return st.phase === 'expose' && ch && (ch.accuser === idx || idx === st.cur || (hostSelf && netCurAbsent()));
   if (fn === 'exposeWho') return false;
@@ -133,9 +133,6 @@ async function netEnter(code, role) {
     }
     if (!st || st.phase === 'setup') render(); else netBanner();
   }));
-  Net.unsub.push(Net.g.on('dice', (m) => { if (m.sameTab || !isClient()) return; const d = m.data || {}; if (window.D3 && D3.Dice3D.ok && d.a >= 1 && d.a <= 6 && d.b >= 1 && d.b <= 6) D3.Dice3D.throw(null, [d.a, d.b]); }));
-  Net.unsub.push(Net.g.on('hop', (m) => { if (m.sameTab || !isClient()) return; const d = m.data || {}; if (Array.isArray(d.path) && d.path.length <= 13) netTok.hop(d.k | 0, d.path.map((x) => x | 0), () => {}); }));
-  Net.unsub.push(Net.g.on('glide', (m) => { if (m.sameTab || !isClient()) return; const d = m.data || {}; netTok.glide(d.k | 0, d.cell | 0); }));
   if (role === 'host') Net.unsub.push(Net.g.on('act', netOnAct));
   Net.unsub.push(netDoc(code).onSnapshot((snap) => netOnDoc(snap), () => {}));
   netLS.set(NET_KEY, { code, role });
@@ -158,8 +155,9 @@ function netOnDoc(snap) {
     Net.offset = Date.now() - (d.hostNow || Date.now());
     if (s.task && s.task.deadline) s.task.deadline += Net.offset;
     if (s.blitz && s.blitz.deadline) s.blitz.deadline += Net.offset;
-    const prevPhase = st && st.phase;
+    const prevPhase = st && st.phase, first = !st;
     st = s; Net.status = 'play';
+    netAnimate(first);
     const rk = st.phase === 'result' && st.result ? st.round + ':' + st.cur + ':' + (st.task ? st.task.q : '') : '';
     render();
     if (rk && rk !== Net.lastResultKey && prevPhase !== 'result') { const r = st.result, k = st.cur; requestAnimationFrame(() => Fx.result(r, k)); }
@@ -238,11 +236,28 @@ async function netAgain() {
   render();
 }
 
-// Анімації фішок: ведучий розсилає, інші повторюють
+// Анімації кубиків і фішок ідуть через стан гри (з номером), а не окремими подіями:
+// так їх ніколи не програє вдруге й не застосує не до тієї фішки.
 const netTok = { hop: Tokens.hop, glide: Tokens.glide };
-Tokens.hop = (k, path, onStep) => { if (isHost() && Net.g) Net.g.emit('hop', { k, path }).catch(() => {}); return netTok.hop(k, path, onStep); };
-Tokens.glide = (k, cell) => { if (isHost() && Net.g) Net.g.emit('glide', { k, cell }).catch(() => {}); return netTok.glide(k, cell); };
-function netDice(a, b) { if (isHost() && Net.g) Net.g.emit('dice', { a, b }).catch(() => {}); }
+window.netPosOverride = {};
+Tokens.hop = (k, path, onStep) => { if (isHost()) { st.anim = { id: ((st.anim && st.anim.id) || 0) + 1, k, path: path.slice() }; netPublish(true); } return netTok.hop(k, path, onStep); };
+Tokens.glide = (k, cell) => { if (isHost()) { st.anim = { id: ((st.anim && st.anim.id) || 0) + 1, k, cell }; netPublish(true); } return netTok.glide(k, cell); };
+function netDice(a, b) { if (isHost()) { st.diceAnim = { id: ((st.diceAnim && st.diceAnim.id) || 0) + 1, a, b }; netPublish(true); } }
+function netAnimate(first) {
+  const d = st.diceAnim, m = st.anim;
+  if (first) { Net.lastDice = d ? d.id : 0; Net.lastAnim = m ? m.id : 0; window.netPosOverride = {}; return; }
+  if (d && d.id > (Net.lastDice || 0)) { Net.lastDice = d.id; if (window.D3 && D3.Dice3D.ok && d.a >= 1 && d.a <= 6 && d.b >= 1 && d.b <= 6) D3.Dice3D.throw(null, [d.a, d.b]); }
+  if (m && m.id > (Net.lastAnim || 0)) {
+    Net.lastAnim = m.id;
+    const k = m.k | 0;
+    if (st.players[k]) {
+      if (Array.isArray(m.path) && m.path.length && m.path.length <= 13) { const to = m.path[m.path.length - 1] | 0; window.netPosOverride[k] = to; netTok.hop(k, m.path.map((x) => x | 0), () => {}); }
+      else if (Number.isInteger(m.cell)) { window.netPosOverride[k] = m.cell; netTok.glide(k, m.cell); }
+    }
+  }
+  // Підміна позиції діє, доки ведучий не підтвердить, що фішка вже там
+  for (const k of Object.keys(window.netPosOverride)) { const p = st.players[k]; if (!p || p.pos === window.netPosOverride[k]) delete window.netPosOverride[k]; }
+}
 
 // ── Інтерфейс ──
 function netSetupHTML() {
@@ -289,7 +304,7 @@ function netAfterRender() {
   a.classList.toggle('watching', !can);
   const me = netMe();
   const sus = a.querySelector('.suspect');
-  if (sus) sus.classList.toggle('live', !!(st.cheat && me >= 0 && me !== st.cheat.by));
+  if (sus) sus.classList.toggle('live', !!(st.lastClaim && me >= 0 && me !== st.lastClaim.by));
   if (st.phase === 'expose') a.querySelectorAll('.chips.who').forEach((x) => x.remove());
   if (!can && st.phase !== 'over') {
     const cur = st.phase === 'expose' && st.cheat && st.cheat.accuser != null ? st.players[st.cheat.accuser] : st.players[st.cur];

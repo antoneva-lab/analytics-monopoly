@@ -188,7 +188,8 @@ function roll() {
 
 function afterRoll(d1, d2) {
   const p = P(), dbl = d1 === d2;
-  if (st.cheat && st.cheat.by !== st.cur) { log(`Звіт гравця ${st.players[st.cheat.by].name} пройшов непоміченим.`); st.cheat = null; }
+  if (st.cheat && st.cheat.by !== st.cur) { if (!st.online) log(`Звіт гравця ${st.players[st.cheat.by].name} пройшов непоміченим.`); st.cheat = null; }
+  if (st.lastClaim && st.lastClaim.by !== st.cur) st.lastClaim = null;
   st.dice = [d1, d2]; st.lastRoll = [d1, d2];
   st.phase = 'roll';
   st.doubles = dbl ? st.doubles + 1 : 0;
@@ -314,6 +315,8 @@ function payTax() {
 // ───────── Чит-карти ─────────
 function playCheat() {
   const p = P(), s = st.streets[p.pos];
+  // Онлайн: чит-карту грають на екрані завдання, і для інших це виглядає як звичайна правильна відповідь
+  if (st.online) return playCheatOnline();
   if (st.phase !== 'street' || st.mode !== 'free' || !(p.cheats > 0)) return;
   let pool = CHEATS.map((c, i) => i).filter((i) => !st.usedCheats.includes(i));
   if (!pool.length) { st.usedCheats = []; pool = CHEATS.map((c, i) => i); }
@@ -326,6 +329,39 @@ function playCheat() {
   st.cheat = { by: st.cur, k, pos: p.pos, topic: s.topic, options, accuser: null, done: null };
   st.phase = 'cheat'; save(); render();
 }
+function pickCheat() {
+  let pool = CHEATS.map((c, i) => i).filter((i) => !st.usedCheats.includes(i));
+  if (!pool.length) { st.usedCheats = []; pool = CHEATS.map((c, i) => i); }
+  const k = R.pick(pool); st.usedCheats.push(k);
+  const others = CHEATS.map((c, i) => i).filter((i) => i !== k).sort(() => Math.random() - 0.5).slice(0, 3);
+  return { k, options: [k, ...others].sort(() => Math.random() - 0.5) };
+}
+function playCheatOnline() {
+  const p = P(), s = st.streets[p.pos], t = st.task;
+  if (st.phase !== 'task' || st.mode !== 'free' || !(p.cheats > 0)) return;
+  clearInterval(timerId);
+  const { k, options } = pickCheat();
+  p.cheats--; p.cheatsUsed = (p.cheatsUsed || 0) + 1;
+  const gain = REWARD.free;
+  s.owner = st.cur;
+  addCash(p, gain, `правильна відповідь на «${s.topic}»`);
+  st.cheat = { by: st.cur, k, pos: p.pos, topic: s.topic, options, accuser: null, done: null, gain };
+  st.lastClaim = { by: st.cur, pos: p.pos, topic: s.topic, cheat: true };
+  const right = t.type === 'num' ? N(t.ans) : t.options.find((o) => o.ok).text;
+  st.result = { ok: true, timeout: false, gain, shown: right, halved: false, claim: p.pos, royalty: null, mono: false, cheat: true };
+  st.phase = 'result'; save(); render();
+}
+// Онлайн: будь-хто може перевірити останню зайняту вулицю. Чесний звіт – штраф тому, хто перевіряв.
+function challenge(idx) {
+  const lc = st.lastClaim;
+  if (st.phase !== 'roll' || !lc || idx === lc.by || !st.players[idx]) return;
+  if (lc.cheat && st.cheat && !st.cheat.done) { exposeOpen(); if (st.phase === 'expose') exposeWho(idx); return; }
+  const acc = st.players[idx], who = st.players[lc.by];
+  addCash(acc, REWARD.falseAlarm, `хибна перевірка звіту ${who.name}`);
+  st.lastClaim = null;
+  st.msg = { icon: 'cheat', title: 'Звіт чесний', text: `${acc.name} перевірив звіт ${who.name} по «${lc.topic}» – усе чесно. ${USD(REWARD.falseAlarm)} тому, хто перевіряв.` };
+  save(); render();
+}
 function exposeOpen() { if (!st.cheat || st.phase !== 'roll') return; st.back = 'roll'; st.phase = 'expose'; st.cheat.accuser = null; save(); render(); }
 function exposeWho(i) { if (st.phase !== 'expose' || i === st.cheat.by || st.cheat.done) return; st.cheat.accuser = i; render(); }
 function exposeAnswer(k) {
@@ -333,14 +369,14 @@ function exposeAnswer(k) {
   if (st.phase !== 'expose' || c.accuser === null || c.done) return;
   const cheater = st.players[c.by], acc = st.players[c.accuser], ok = k === c.k;
   if (ok) {
-    addCash(cheater, -(REWARD.cheat + REWARD.cheatFine), `викритий звіт по «${c.topic}»`);
+    addCash(cheater, -((c.gain || REWARD.cheat) + REWARD.cheatFine), `викритий звіт по «${c.topic}»`);
     if (st.streets[c.pos].owner === c.by) { st.streets[c.pos].owner = null; st.streets[c.pos].level = 0; }
     addCash(acc, REWARD.catcher, 'викрив чит-карту');
     acc.caught = (acc.caught || 0) + 1;
   } else addCash(acc, REWARD.falseAlarm, 'хибне звинувачення');
-  c.done = { ok, pick: k }; save(); render();
+  c.done = { ok, pick: k }; st.lastClaim = null; save(); render();
 }
-function exposeClose() { st.cheat = null; st.phase = 'roll'; save(); render(); }
+function exposeClose() { st.cheat = null; st.lastClaim = null; st.phase = 'roll'; save(); render(); }
 
 function takeDividend() {
   const p = P(), s = st.streets[p.pos], v = LEVELS[s.level || 0].dividend;
@@ -419,6 +455,7 @@ function sendAnswer(raw) {
     addCash(p, gain, `правильна відповідь на «${s.topic}»${st.invest ? ' зі ставкою' : ''}`);
     if (st.mode === 'free') {
       s.owner = st.cur;
+      st.lastClaim = { by: st.cur, pos: p.pos, topic: s.topic, cheat: false };
       const slotOwned = SLOTS[s.slot].every((pos) => st.streets[pos].owner === st.cur);
       if (slotOwned && !p.monos.includes(s.d)) { p.monos.push(s.d); addCash(p, REWARD.monopoly, `монополія на домен «${DOMAINS[s.d].name}»`); }
     }
@@ -699,7 +736,7 @@ function renderAction() {
     case 'roll':
     case 'rolling':
     case 'moving':
-      return `${noteHTML(st.msg)}${st.cheat && st.phase === 'roll' && st.cheat.by !== st.cur ? `<div class="suspect">${badge('cheat', 'red')}<div><b>Підозрілий звіт від ${esc(st.players[st.cheat.by].name)}</b><p>«${esc(CHEATS[st.cheat.k].r)}»</p><button class="btn" onclick="act('exposeOpen')">Викрити</button></div></div>` : ''}
+      return `${noteHTML(st.msg)}${st.online ? (st.lastClaim && st.phase === 'roll' && st.lastClaim.by !== st.cur ? `<div class="suspect">${badge('cheat', 'red')}<div><b>Перевірити звіт ${esc(st.players[st.lastClaim.by].name)}?</b><p>Вулицю «${esc(st.lastClaim.topic)}» щойно зайняли. Якщо там чит-карта – викривай. Якщо звіт чесний – ${USD(REWARD.falseAlarm)} тобі.</p><button class="btn" onclick="act('exposeOpen')">Перевірити</button></div></div>` : '') : st.cheat && st.phase === 'roll' && st.cheat.by !== st.cur ? `<div class="suspect">${badge('cheat', 'red')}<div><b>Підозрілий звіт від ${esc(st.players[st.cheat.by].name)}</b><p>«${esc(CHEATS[st.cheat.k].r)}»</p><button class="btn" onclick="act('exposeOpen')">Викрити</button></div></div>` : ''}
         <p class="muted yourturn">${esc(p.name)}, твій хід.</p>
         <button class="btn primary accent" ${st.phase !== 'roll' ? 'disabled' : ''} onclick="act('roll')">${st.phase === 'rolling' ? 'Кубики котяться…' : 'Кинути кубики'}</button>
         <p class="hint kbd">Пробіл або Enter – кинути</p>`;
@@ -721,7 +758,7 @@ function renderAction() {
         <label class="toggle${canInv ? '' : ' off'}"><input type="checkbox" ${st.invest ? 'checked' : ''} ${canInv ? '' : 'disabled'} onchange="act('invest',this.checked)">
           <span><b>Ставка «Інвестиція»</b><br><small>${p.audit ? 'Недоступна: ти на аудиті.' : p.invest ? `Лишилось ${p.invest} з 3. Знаєш тему – вмикай.` : 'Усі три ставки використано.'}</small></span></label>
         <button class="btn primary" onclick="act('openTask')">Відкрити завдання</button>
-        ${st.mode === 'free' && p.cheats > 0 ? `<button class="btn cheatbtn" onclick="act('playCheat')">${badge('cheat', 'red')}<span><b>Зіграти чит-карту</b><small>+${USD(REWARD.cheat)} і вулиця без відповіді. Викриють – повернеш ${USD(REWARD.cheat)} і заплатиш ${USD(REWARD.cheatFine)} штрафу.</small></span></button>` : ''}`;
+        ${st.mode === 'free' && p.cheats > 0 && !st.online ? `<button class="btn cheatbtn" onclick="act('playCheat')">${badge('cheat', 'red')}<span><b>Зіграти чит-карту</b><small>+${USD(REWARD.cheat)} і вулиця без відповіді. Викриють – повернеш ${USD(REWARD.cheat)} і заплатиш ${USD(REWARD.cheatFine)} штрафу.</small></span></button>` : ''}`;
     }
     case 'tax': {
       const n = st.dice[0] + st.dice[1];
@@ -764,10 +801,17 @@ function renderAction() {
         : `<div class="opts">${t.options.map((o, i) => `<button class="opt" onclick="act('sendAnswer',${i})"><span>${'ABCD'[i]}</span>${esc(o.text)}</button>`).join('')}</div>`;
       return `<div class="taskhead"><span class="chip" style="--dc:${DOMAIN_COLORS[st.streets[p.pos].slot]}">${DOMAINS[t.d].name} · ${esc(st.streets[p.pos].topic)}</span>${t.deadline ? '<span class="timer" id="timer"></span>' : ''}</div>
         ${t.deadline ? '<div class="tbar"><i id="tbar"></i></div>' : ''}${t.secs && t.secs < st.timer ? '<p class="muted">Яма «Часовий пояс у SQL»: часу вдвічі менше.</p>' : ''}
-        <p class="q">${esc(t.q)}</p>${vizHTML(t.viz)}${input}`;
+        <p class="q">${esc(t.q)}</p>${vizHTML(t.viz)}${input}${st.online && st.mode === 'free' && p.cheats > 0 ? `<button class="btn cheatbtn mine" onclick="act('playCheat')">${badge('cheat', 'red')}<span><b>Зіграти чит-карту</b><small>Для інших – звичайна правильна відповідь, +${USD(REWARD.free)}. Але після твого ходу будь-хто може перевірити звіт: викриють – повернеш гроші, заплатиш ${USD(REWARD.cheatFine)} штрафу й втратиш вулицю.</small></span></button>` : ''}`;
     }
     case 'result': {
       const r = st.result, t = st.task;
+      if (r.cheat && st.cheat && netMe() === st.cheat.by) {
+        const card = CHEATS[st.cheat.k];
+        return `<div class="msghead">${badge('cheat', 'red', 'big')}<h2>Звіт здано</h2></div>
+        <div class="report"><small>Твій звіт по «${esc(st.cheat.topic)}» – бачиш лише ти</small><p>«${esc(card.r)}»</p></div>
+        <p>Для інших це правильна відповідь: вулиця твоя, +${USD(r.gain)}. Після твого ходу будь-хто може перевірити звіт.</p>
+        <button class="btn primary" onclick="act('endTurn')">Далі</button>`;
+      }
       const right = t.type === 'num' ? N(t.ans) : t.options.find((o) => o.ok).text;
       const recap = `<div class="recap"><span>Задача · ${esc(st.streets[p.pos].topic)}</span><p class="q">${esc(t.q)}</p>${vizHTML(t.viz)}</div>`;
       const sol = t.sol ? `<div class="solviz"><h4>Правильний графік</h4>${vizHTML(t.sol)}</div>` : '';

@@ -217,7 +217,8 @@ const Tokens = (() => {
       const p = pawns[k]; if (!p) return;
       p.el.classList.toggle('cur', k === st.cur && st.phase !== 'over');
       if (p.flying) return;
-      const [x, y] = at(pl.pos, k);
+      const ov = window.netPosOverride && window.netPosOverride[k];
+      const [x, y] = at(ov != null ? ov : pl.pos, k);
       place(k, x, y);
     });
   }

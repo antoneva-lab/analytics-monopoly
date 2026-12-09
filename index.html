@@ -5089,7 +5089,8 @@ const Tokens = (() => {
       const p = pawns[k]; if (!p) return;
       p.el.classList.toggle('cur', k === st.cur && st.phase !== 'over');
       if (p.flying) return;
-      const [x, y] = at(pl.pos, k);
+      const ov = window.netPosOverride && window.netPosOverride[k];
+      const [x, y] = at(ov != null ? ov : pl.pos, k);
       place(k, x, y);
     });
   }
@@ -5309,7 +5310,7 @@ function act(fn, ...args) {
   Net.g && Net.g.emit('act', { fn, args: a }).catch(() => {});
 }
 function netRun(idx, fn, args) {
-  if (fn === 'exposeOpen') { exposeOpen(); if (st.phase === 'expose') exposeWho(idx); return; }
+  if (fn === 'exposeOpen') { challenge(idx); return; }
   if (fn === 'exposeWho') return; // в онлайні викривач – завжди той, хто натиснув
   ACT[fn](...args);
 }
@@ -5323,7 +5324,7 @@ function netPresentUids() {
 function netAllowed(idx, fn, hostSelf) {
   if (!st || idx < 0) return hostSelf && isHost() && netCurAbsent();
   const ch = st.cheat;
-  if (fn === 'exposeOpen') return st.phase === 'roll' && ch && idx !== ch.by && !ch.done;
+  if (fn === 'exposeOpen') return st.phase === 'roll' && !!st.lastClaim && idx !== st.lastClaim.by;
   if (fn === 'exposeAnswer') return st.phase === 'expose' && ch && ch.accuser === idx;
   if (fn === 'exposeClose') return st.phase === 'expose' && ch && (ch.accuser === idx || idx === st.cur || (hostSelf && netCurAbsent()));
   if (fn === 'exposeWho') return false;
@@ -5407,9 +5408,6 @@ async function netEnter(code, role) {
     }
     if (!st || st.phase === 'setup') render(); else netBanner();
   }));
-  Net.unsub.push(Net.g.on('dice', (m) => { if (m.sameTab || !isClient()) return; const d = m.data || {}; if (window.D3 && D3.Dice3D.ok && d.a >= 1 && d.a <= 6 && d.b >= 1 && d.b <= 6) D3.Dice3D.throw(null, [d.a, d.b]); }));
-  Net.unsub.push(Net.g.on('hop', (m) => { if (m.sameTab || !isClient()) return; const d = m.data || {}; if (Array.isArray(d.path) && d.path.length <= 13) netTok.hop(d.k | 0, d.path.map((x) => x | 0), () => {}); }));
-  Net.unsub.push(Net.g.on('glide', (m) => { if (m.sameTab || !isClient()) return; const d = m.data || {}; netTok.glide(d.k | 0, d.cell | 0); }));
   if (role === 'host') Net.unsub.push(Net.g.on('act', netOnAct));
   Net.unsub.push(netDoc(code).onSnapshot((snap) => netOnDoc(snap), () => {}));
   netLS.set(NET_KEY, { code, role });
@@ -5432,8 +5430,9 @@ function netOnDoc(snap) {
     Net.offset = Date.now() - (d.hostNow || Date.now());
     if (s.task && s.task.deadline) s.task.deadline += Net.offset;
     if (s.blitz && s.blitz.deadline) s.blitz.deadline += Net.offset;
-    const prevPhase = st && st.phase;
+    const prevPhase = st && st.phase, first = !st;
     st = s; Net.status = 'play';
+    netAnimate(first);
     const rk = st.phase === 'result' && st.result ? st.round + ':' + st.cur + ':' + (st.task ? st.task.q : '') : '';
     render();
     if (rk && rk !== Net.lastResultKey && prevPhase !== 'result') { const r = st.result, k = st.cur; requestAnimationFrame(() => Fx.result(r, k)); }
@@ -5512,11 +5511,28 @@ async function netAgain() {
   render();
 }
 
-// Анімації фішок: ведучий розсилає, інші повторюють
+// Анімації кубиків і фішок ідуть через стан гри (з номером), а не окремими подіями:
+// так їх ніколи не програє вдруге й не застосує не до тієї фішки.
 const netTok = { hop: Tokens.hop, glide: Tokens.glide };
-Tokens.hop = (k, path, onStep) => { if (isHost() && Net.g) Net.g.emit('hop', { k, path }).catch(() => {}); return netTok.hop(k, path, onStep); };
-Tokens.glide = (k, cell) => { if (isHost() && Net.g) Net.g.emit('glide', { k, cell }).catch(() => {}); return netTok.glide(k, cell); };
-function netDice(a, b) { if (isHost() && Net.g) Net.g.emit('dice', { a, b }).catch(() => {}); }
+window.netPosOverride = {};
+Tokens.hop = (k, path, onStep) => { if (isHost()) { st.anim = { id: ((st.anim && st.anim.id) || 0) + 1, k, path: path.slice() }; netPublish(true); } return netTok.hop(k, path, onStep); };
+Tokens.glide = (k, cell) => { if (isHost()) { st.anim = { id: ((st.anim && st.anim.id) || 0) + 1, k, cell }; netPublish(true); } return netTok.glide(k, cell); };
+function netDice(a, b) { if (isHost()) { st.diceAnim = { id: ((st.diceAnim && st.diceAnim.id) || 0) + 1, a, b }; netPublish(true); } }
+function netAnimate(first) {
+  const d = st.diceAnim, m = st.anim;
+  if (first) { Net.lastDice = d ? d.id : 0; Net.lastAnim = m ? m.id : 0; window.netPosOverride = {}; return; }
+  if (d && d.id > (Net.lastDice || 0)) { Net.lastDice = d.id; if (window.D3 && D3.Dice3D.ok && d.a >= 1 && d.a <= 6 && d.b >= 1 && d.b <= 6) D3.Dice3D.throw(null, [d.a, d.b]); }
+  if (m && m.id > (Net.lastAnim || 0)) {
+    Net.lastAnim = m.id;
+    const k = m.k | 0;
+    if (st.players[k]) {
+      if (Array.isArray(m.path) && m.path.length && m.path.length <= 13) { const to = m.path[m.path.length - 1] | 0; window.netPosOverride[k] = to; netTok.hop(k, m.path.map((x) => x | 0), () => {}); }
+      else if (Number.isInteger(m.cell)) { window.netPosOverride[k] = m.cell; netTok.glide(k, m.cell); }
+    }
+  }
+  // Підміна позиції діє, доки ведучий не підтвердить, що фішка вже там
+  for (const k of Object.keys(window.netPosOverride)) { const p = st.players[k]; if (!p || p.pos === window.netPosOverride[k]) delete window.netPosOverride[k]; }
+}
 
 // ── Інтерфейс ──
 function netSetupHTML() {
@@ -5563,7 +5579,7 @@ function netAfterRender() {
   a.classList.toggle('watching', !can);
   const me = netMe();
   const sus = a.querySelector('.suspect');
-  if (sus) sus.classList.toggle('live', !!(st.cheat && me >= 0 && me !== st.cheat.by));
+  if (sus) sus.classList.toggle('live', !!(st.lastClaim && me >= 0 && me !== st.lastClaim.by));
   if (st.phase === 'expose') a.querySelectorAll('.chips.who').forEach((x) => x.remove());
   if (!can && st.phase !== 'over') {
     const cur = st.phase === 'expose' && st.cheat && st.cheat.accuser != null ? st.players[st.cheat.accuser] : st.players[st.cur];
@@ -5791,7 +5807,8 @@ function roll() {
 
 function afterRoll(d1, d2) {
   const p = P(), dbl = d1 === d2;
-  if (st.cheat && st.cheat.by !== st.cur) { log(`Звіт гравця ${st.players[st.cheat.by].name} пройшов непоміченим.`); st.cheat = null; }
+  if (st.cheat && st.cheat.by !== st.cur) { if (!st.online) log(`Звіт гравця ${st.players[st.cheat.by].name} пройшов непоміченим.`); st.cheat = null; }
+  if (st.lastClaim && st.lastClaim.by !== st.cur) st.lastClaim = null;
   st.dice = [d1, d2]; st.lastRoll = [d1, d2];
   st.phase = 'roll';
   st.doubles = dbl ? st.doubles + 1 : 0;
@@ -5917,6 +5934,8 @@ function payTax() {
 // ───────── Чит-карти ─────────
 function playCheat() {
   const p = P(), s = st.streets[p.pos];
+  // Онлайн: чит-карту грають на екрані завдання, і для інших це виглядає як звичайна правильна відповідь
+  if (st.online) return playCheatOnline();
   if (st.phase !== 'street' || st.mode !== 'free' || !(p.cheats > 0)) return;
   let pool = CHEATS.map((c, i) => i).filter((i) => !st.usedCheats.includes(i));
   if (!pool.length) { st.usedCheats = []; pool = CHEATS.map((c, i) => i); }
@@ -5929,6 +5948,39 @@ function playCheat() {
   st.cheat = { by: st.cur, k, pos: p.pos, topic: s.topic, options, accuser: null, done: null };
   st.phase = 'cheat'; save(); render();
 }
+function pickCheat() {
+  let pool = CHEATS.map((c, i) => i).filter((i) => !st.usedCheats.includes(i));
+  if (!pool.length) { st.usedCheats = []; pool = CHEATS.map((c, i) => i); }
+  const k = R.pick(pool); st.usedCheats.push(k);
+  const others = CHEATS.map((c, i) => i).filter((i) => i !== k).sort(() => Math.random() - 0.5).slice(0, 3);
+  return { k, options: [k, ...others].sort(() => Math.random() - 0.5) };
+}
+function playCheatOnline() {
+  const p = P(), s = st.streets[p.pos], t = st.task;
+  if (st.phase !== 'task' || st.mode !== 'free' || !(p.cheats > 0)) return;
+  clearInterval(timerId);
+  const { k, options } = pickCheat();
+  p.cheats--; p.cheatsUsed = (p.cheatsUsed || 0) + 1;
+  const gain = REWARD.free;
+  s.owner = st.cur;
+  addCash(p, gain, `правильна відповідь на «${s.topic}»`);
+  st.cheat = { by: st.cur, k, pos: p.pos, topic: s.topic, options, accuser: null, done: null, gain };
+  st.lastClaim = { by: st.cur, pos: p.pos, topic: s.topic, cheat: true };
+  const right = t.type === 'num' ? N(t.ans) : t.options.find((o) => o.ok).text;
+  st.result = { ok: true, timeout: false, gain, shown: right, halved: false, claim: p.pos, royalty: null, mono: false, cheat: true };
+  st.phase = 'result'; save(); render();
+}
+// Онлайн: будь-хто може перевірити останню зайняту вулицю. Чесний звіт – штраф тому, хто перевіряв.
+function challenge(idx) {
+  const lc = st.lastClaim;
+  if (st.phase !== 'roll' || !lc || idx === lc.by || !st.players[idx]) return;
+  if (lc.cheat && st.cheat && !st.cheat.done) { exposeOpen(); if (st.phase === 'expose') exposeWho(idx); return; }
+  const acc = st.players[idx], who = st.players[lc.by];
+  addCash(acc, REWARD.falseAlarm, `хибна перевірка звіту ${who.name}`);
+  st.lastClaim = null;
+  st.msg = { icon: 'cheat', title: 'Звіт чесний', text: `${acc.name} перевірив звіт ${who.name} по «${lc.topic}» – усе чесно. ${USD(REWARD.falseAlarm)} тому, хто перевіряв.` };
+  save(); render();
+}
 function exposeOpen() { if (!st.cheat || st.phase !== 'roll') return; st.back = 'roll'; st.phase = 'expose'; st.cheat.accuser = null; save(); render(); }
 function exposeWho(i) { if (st.phase !== 'expose' || i === st.cheat.by || st.cheat.done) return; st.cheat.accuser = i; render(); }
 function exposeAnswer(k) {
@@ -5936,14 +5988,14 @@ function exposeAnswer(k) {
   if (st.phase !== 'expose' || c.accuser === null || c.done) return;
   const cheater = st.players[c.by], acc = st.players[c.accuser], ok = k === c.k;
   if (ok) {
-    addCash(cheater, -(REWARD.cheat + REWARD.cheatFine), `викритий звіт по «${c.topic}»`);
+    addCash(cheater, -((c.gain || REWARD.cheat) + REWARD.cheatFine), `викритий звіт по «${c.topic}»`);
     if (st.streets[c.pos].owner === c.by) { st.streets[c.pos].owner = null; st.streets[c.pos].level = 0; }
     addCash(acc, REWARD.catcher, 'викрив чит-карту');
     acc.caught = (acc.caught || 0) + 1;
   } else addCash(acc, REWARD.falseAlarm, 'хибне звинувачення');
-  c.done = { ok, pick: k }; save(); render();
+  c.done = { ok, pick: k }; st.lastClaim = null; save(); render();
 }
-function exposeClose() { st.cheat = null; st.phase = 'roll'; save(); render(); }
+function exposeClose() { st.cheat = null; st.lastClaim = null; st.phase = 'roll'; save(); render(); }
 
 function takeDividend() {
   const p = P(), s = st.streets[p.pos], v = LEVELS[s.level || 0].dividend;
@@ -6022,6 +6074,7 @@ function sendAnswer(raw) {
     addCash(p, gain, `правильна відповідь на «${s.topic}»${st.invest ? ' зі ставкою' : ''}`);
     if (st.mode === 'free') {
       s.owner = st.cur;
+      st.lastClaim = { by: st.cur, pos: p.pos, topic: s.topic, cheat: false };
       const slotOwned = SLOTS[s.slot].every((pos) => st.streets[pos].owner === st.cur);
       if (slotOwned && !p.monos.includes(s.d)) { p.monos.push(s.d); addCash(p, REWARD.monopoly, `монополія на домен «${DOMAINS[s.d].name}»`); }
     }
@@ -6302,7 +6355,7 @@ function renderAction() {
     case 'roll':
     case 'rolling':
     case 'moving':
-      return `${noteHTML(st.msg)}${st.cheat && st.phase === 'roll' && st.cheat.by !== st.cur ? `<div class="suspect">${badge('cheat', 'red')}<div><b>Підозрілий звіт від ${esc(st.players[st.cheat.by].name)}</b><p>«${esc(CHEATS[st.cheat.k].r)}»</p><button class="btn" onclick="act('exposeOpen')">Викрити</button></div></div>` : ''}
+      return `${noteHTML(st.msg)}${st.online ? (st.lastClaim && st.phase === 'roll' && st.lastClaim.by !== st.cur ? `<div class="suspect">${badge('cheat', 'red')}<div><b>Перевірити звіт ${esc(st.players[st.lastClaim.by].name)}?</b><p>Вулицю «${esc(st.lastClaim.topic)}» щойно зайняли. Якщо там чит-карта – викривай. Якщо звіт чесний – ${USD(REWARD.falseAlarm)} тобі.</p><button class="btn" onclick="act('exposeOpen')">Перевірити</button></div></div>` : '') : st.cheat && st.phase === 'roll' && st.cheat.by !== st.cur ? `<div class="suspect">${badge('cheat', 'red')}<div><b>Підозрілий звіт від ${esc(st.players[st.cheat.by].name)}</b><p>«${esc(CHEATS[st.cheat.k].r)}»</p><button class="btn" onclick="act('exposeOpen')">Викрити</button></div></div>` : ''}
         <p class="muted yourturn">${esc(p.name)}, твій хід.</p>
         <button class="btn primary accent" ${st.phase !== 'roll' ? 'disabled' : ''} onclick="act('roll')">${st.phase === 'rolling' ? 'Кубики котяться…' : 'Кинути кубики'}</button>
         <p class="hint kbd">Пробіл або Enter – кинути</p>`;
@@ -6324,7 +6377,7 @@ function renderAction() {
         <label class="toggle${canInv ? '' : ' off'}"><input type="checkbox" ${st.invest ? 'checked' : ''} ${canInv ? '' : 'disabled'} onchange="act('invest',this.checked)">
           <span><b>Ставка «Інвестиція»</b><br><small>${p.audit ? 'Недоступна: ти на аудиті.' : p.invest ? `Лишилось ${p.invest} з 3. Знаєш тему – вмикай.` : 'Усі три ставки використано.'}</small></span></label>
         <button class="btn primary" onclick="act('openTask')">Відкрити завдання</button>
-        ${st.mode === 'free' && p.cheats > 0 ? `<button class="btn cheatbtn" onclick="act('playCheat')">${badge('cheat', 'red')}<span><b>Зіграти чит-карту</b><small>+${USD(REWARD.cheat)} і вулиця без відповіді. Викриють – повернеш ${USD(REWARD.cheat)} і заплатиш ${USD(REWARD.cheatFine)} штрафу.</small></span></button>` : ''}`;
+        ${st.mode === 'free' && p.cheats > 0 && !st.online ? `<button class="btn cheatbtn" onclick="act('playCheat')">${badge('cheat', 'red')}<span><b>Зіграти чит-карту</b><small>+${USD(REWARD.cheat)} і вулиця без відповіді. Викриють – повернеш ${USD(REWARD.cheat)} і заплатиш ${USD(REWARD.cheatFine)} штрафу.</small></span></button>` : ''}`;
     }
     case 'tax': {
       const n = st.dice[0] + st.dice[1];
@@ -6367,10 +6420,17 @@ function renderAction() {
         : `<div class="opts">${t.options.map((o, i) => `<button class="opt" onclick="act('sendAnswer',${i})"><span>${'ABCD'[i]}</span>${esc(o.text)}</button>`).join('')}</div>`;
       return `<div class="taskhead"><span class="chip" style="--dc:${DOMAIN_COLORS[st.streets[p.pos].slot]}">${DOMAINS[t.d].name} · ${esc(st.streets[p.pos].topic)}</span>${t.deadline ? '<span class="timer" id="timer"></span>' : ''}</div>
         ${t.deadline ? '<div class="tbar"><i id="tbar"></i></div>' : ''}${t.secs && t.secs < st.timer ? '<p class="muted">Яма «Часовий пояс у SQL»: часу вдвічі менше.</p>' : ''}
-        <p class="q">${esc(t.q)}</p>${vizHTML(t.viz)}${input}`;
+        <p class="q">${esc(t.q)}</p>${vizHTML(t.viz)}${input}${st.online && st.mode === 'free' && p.cheats > 0 ? `<button class="btn cheatbtn mine" onclick="act('playCheat')">${badge('cheat', 'red')}<span><b>Зіграти чит-карту</b><small>Для інших – звичайна правильна відповідь, +${USD(REWARD.free)}. Але після твого ходу будь-хто може перевірити звіт: викриють – повернеш гроші, заплатиш ${USD(REWARD.cheatFine)} штрафу й втратиш вулицю.</small></span></button>` : ''}`;
     }
     case 'result': {
       const r = st.result, t = st.task;
+      if (r.cheat && st.cheat && netMe() === st.cheat.by) {
+        const card = CHEATS[st.cheat.k];
+        return `<div class="msghead">${badge('cheat', 'red', 'big')}<h2>Звіт здано</h2></div>
+        <div class="report"><small>Твій звіт по «${esc(st.cheat.topic)}» – бачиш лише ти</small><p>«${esc(card.r)}»</p></div>
+        <p>Для інших це правильна відповідь: вулиця твоя, +${USD(r.gain)}. Після твого ходу будь-хто може перевірити звіт.</p>
+        <button class="btn primary" onclick="act('endTurn')">Далі</button>`;
+      }
       const right = t.type === 'num' ? N(t.ans) : t.options.find((o) => o.ok).text;
       const recap = `<div class="recap"><span>Задача · ${esc(st.streets[p.pos].topic)}</span><p class="q">${esc(t.q)}</p>${vizHTML(t.viz)}</div>`;
       const sol = t.sol ? `<div class="solviz"><h4>Правильний графік</h4>${vizHTML(t.sol)}</div>` : '';
