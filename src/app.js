@@ -570,7 +570,15 @@ const PIPS = { 1: [[50, 50]], 2: [[28, 28], [72, 72]], 3: [[26, 26], [50, 50], [
 const dieHTML = (v) => `<div class="die">${PIPS[v].map(([x, y]) => `<i style="left:${x}%;top:${y}%"></i>`).join('')}</div>`;
 
 let lastView = '';
+// Поки палець чи кнопка миші натиснуті, не перебудовуємо екран: інакше кнопка під ними
+// зникає між натисканням і відпусканням, і клік губиться (доводилось тиснути двічі).
+let ptrDown = false, renderLater = false, ptrT = 0;
+const flushRender = () => { ptrDown = false; clearTimeout(ptrT); if (renderLater) { renderLater = false; setTimeout(render, 0); } };
+document.addEventListener('pointerdown', () => { ptrDown = true; clearTimeout(ptrT); ptrT = setTimeout(flushRender, 700); }, true);
+['pointerup', 'pointercancel'].forEach((ev) => document.addEventListener(ev, flushRender, true));
 function render() {
+  if (ptrDown && st && st.phase !== 'setup') { renderLater = true; return; }
+  renderLater = false;
   const app = $('#app');
   if (!st || st.phase === 'setup') { app.innerHTML = renderSetup(); lastView = ''; return; }
   const oldPanel = document.querySelector('.panel'), oldTop = oldPanel ? oldPanel.scrollTop : 0;
@@ -639,7 +647,7 @@ function renderPlayers() {
     return `<div class="pl${p.i === st.cur && st.phase !== 'over' ? ' active' : ''}">
       <span class="dot" style="background:${p.color}"></span>
       <span class="nm"><span class="nmt">${esc(p.name)}</span></span>
-      <span class="meta">${p.audit ? '<em class="tag">аудит</em> ' : ''}${p.skip ? '<em class="tag">пропуск</em> ' : ''}${p.half ? '<em class="tag">½ нагороди</em> ' : ''}${p.short ? '<em class="tag">½ часу</em> ' : ''}<span class="stats">${streets} вул. · <span class="lbl">ставки </span><span title="Ставки">${'●'.repeat(p.invest)}${'○'.repeat(3 - p.invest)}</span>${p.cheats && (!st.online || netMe() === p.i) ? ` · <span class="lbl">чит </span><span title="Чит-карти">${'◆'.repeat(p.cheats)}</span>` : ''}</span></span>
+      <span class="meta">${st.online && p.uid && typeof netAbsentFor === 'function' && netAbsentFor(p.uid) > 0 ? '<em class="tag">не на зв\'язку</em> ' : ''}${p.audit ? '<em class="tag">аудит</em> ' : ''}${p.skip ? '<em class="tag">пропуск</em> ' : ''}${p.half ? '<em class="tag">½ нагороди</em> ' : ''}${p.short ? '<em class="tag">½ часу</em> ' : ''}<span class="stats">${streets} вул. · <span class="lbl">ставки </span><span title="Ставки">${'●'.repeat(p.invest)}${'○'.repeat(3 - p.invest)}</span>${p.cheats && (!st.online || netMe() === p.i) ? ` · <span class="lbl">чит </span><span title="Чит-карти">${'◆'.repeat(p.cheats)}</span>` : ''}</span></span>
       <span class="cash${p.cash < 0 ? ' neg' : ''}" id="cash-${p.i}">${USD(p.cash)}</span></div>`;
   }).join('')}</div>`;
 }
@@ -742,7 +750,7 @@ function renderAction() {
     case 'roll':
     case 'rolling':
     case 'moving':
-      return `${noteHTML(st.msg)}${st.online ? (st.lastClaim && st.phase === 'roll' && st.lastClaim.by !== st.cur ? `<div class="suspect">${badge('cheat', 'red')}<div><b>Звіт ${esc(st.players[st.lastClaim.by].name)} по «${esc(st.lastClaim.topic)}»</b><p class="rep">«${esc(st.lastClaim.rep || '')}»</p><p>Бачиш порушення – перевіряй. Якщо звіт чесний, заплатиш ${USD(-REWARD.falseAlarm)}.</p><button class="btn" onclick="act('exposeOpen')">Перевірити</button></div></div>` : '') : st.cheat && st.phase === 'roll' && st.cheat.by !== st.cur ? `<div class="suspect">${badge('cheat', 'red')}<div><b>Підозрілий звіт від ${esc(st.players[st.cheat.by].name)}</b><p>«${esc(CHEATS[st.cheat.k].r)}»</p><button class="btn" onclick="act('exposeOpen')">Викрити</button></div></div>` : ''}
+      return `${noteHTML(st.msg)}${st.online ? (st.lastClaim && st.phase === 'roll' && st.lastClaim.by !== st.cur ? `<div class="suspect">${badge('cheat', 'red')}<div><b>Звіт гравця ${esc(st.players[st.lastClaim.by].name)} · «${esc(st.lastClaim.topic)}»</b><p class="rep">«${esc(st.lastClaim.rep || '')}»</p><p>Бачиш порушення – перевіряй. Якщо звіт чесний, заплатиш ${USD(-REWARD.falseAlarm)}.</p><button class="btn" onclick="act('exposeOpen')">Перевірити</button></div></div>` : '') : st.cheat && st.phase === 'roll' && st.cheat.by !== st.cur ? `<div class="suspect">${badge('cheat', 'red')}<div><b>Підозрілий звіт від ${esc(st.players[st.cheat.by].name)}</b><p>«${esc(CHEATS[st.cheat.k].r)}»</p><button class="btn" onclick="act('exposeOpen')">Викрити</button></div></div>` : ''}
         <p class="muted yourturn">${esc(p.name)}, твій хід.</p>
         <button class="btn primary accent" ${st.phase !== 'roll' ? 'disabled' : ''} onclick="act('roll')">${st.phase === 'rolling' ? 'Кубики котяться…' : 'Кинути кубики'}</button>
         <p class="hint kbd">Пробіл або Enter – кинути</p>`;
@@ -826,7 +834,7 @@ function renderAction() {
           <div class="rt">Відповідь прийнято</div>
           <div class="amt" id="amt">+${USD(r.gain)}</div></div>
           <p>Вулиця «${esc(st.streets[r.claim].topic)}» тепер належить гравцю ${esc(who.name)}. Відповідь і розв'язання бачить лише ${esc(who.name)}.</p>
-          ${st.lastClaim && st.lastClaim.rep ? `<div class="report"><small>Звіт ${esc(who.name)} – перевірити можна до наступного кидка</small><p>«${esc(st.lastClaim.rep)}»</p></div>` : ''}
+          ${st.lastClaim && st.lastClaim.rep ? `<div class="report"><small>Звіт гравця ${esc(who.name)} – перевірити можна до наступного кидка</small><p>«${esc(st.lastClaim.rep)}»</p></div>` : ''}
           ${r.royalty ? `<p class="muted">${esc(r.royalty.name)} отримує роялті +${USD(r.royalty.v)}.</p>` : ''}
           ${r.mono ? `<div class="note"><b>Монополія!</b> Усі вулиці домену – гравця ${esc(who.name)}: +${USD(REWARD.monopoly)}.</div>` : ''}
           <div class="recap"><span>Задача · ${esc(st.streets[r.claim].topic)}</span><p class="q">${esc(t.q)}</p>${vizHTML(t.viz)}</div>

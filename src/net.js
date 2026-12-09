@@ -159,10 +159,14 @@ function netOnDoc(snap) {
   const d = snap.data();
   Net.hostUid = d.host;
   if (d.status === 'ended') { if (Net.role === 'client') { netLeave(); Net.err = 'Ведучий завершив гру.'; render(); } return; }
+  if (Net.role === 'host' && d.host && d.host !== Net.uid) { Net.role = 'client'; Net.lastSeq = -1; netLS.set(NET_KEY, { code: Net.code, role: 'client' }); netLS.del(NET_GAME); }
   if (Net.role !== 'client') return;
   if (d.status === 'lobby') { if (st) { st = null; Net.status = 'lobby'; if (Net.g) Net.g.presence({ uid: Net.uid, name: Net.me.name || 'Гравець', color: Net.me.color, t: Net.joinT }).catch(() => {}); render(); } return; }
   if (d.status === 'play' && d.state && d.seq > Net.lastSeq) {
     Net.lastSeq = d.seq; Net.busy = false;
+    // Той самий стан ще раз – не перемальовуємо, інакше кнопка під пальцем зникає й клік губиться
+    if (st && d.state === Net.lastState) return;
+    Net.lastState = d.state;
     let s; try { s = JSON.parse(d.state); } catch (e) { return; }
     Net.offset = Date.now() - (d.hostNow || Date.now());
     if (s.task && s.task.deadline) s.task.deadline += Net.offset;
@@ -327,6 +331,7 @@ function netAfterRender() {
     w.innerHTML = `<span class="dot" style="background:${cur.color}"></span><span>Зараз ходить <b></b>. Стеж за грою.</span>`;
     w.querySelector('b').textContent = cur.name;
     a.prepend(w);
+    netWaitText();
   }
   if (st.phase === 'over' && !isHost()) a.querySelectorAll('button').forEach((b) => { if (/Зіграти ще раз|Змінити налаштування/.test(b.textContent)) b.remove(); });
 }
@@ -338,7 +343,7 @@ function netBanner() {
   const present = netPresentUids(), hostHere = st.online.host === Net.uid || present.has(st.online.host);
   const me = netMe();
   const off = st.players.filter((p) => p.uid !== Net.uid && !present.has(p.uid)).map((p) => p.name);
-  b.innerHTML = `<i class="ndot${Net.g && Net.g.connected() ? ' on' : ''}"></i><span>Онлайн · <b class="code"></b>${me >= 0 ? ' · ти – <b class="nm"></b>' : ' · ти стежиш'}</span>${!hostHere ? '<span class="warn">Ведучий не на зв\'язку – гра на паузі</span>' : off.length ? `<span class="muted small">Не на зв'язку: <span class="offl"></span></span>` : ''}`;
+  b.innerHTML = `<i class="ndot${Net.g && Net.g.connected() ? ' on' : ''}"></i><span>Онлайн · <b class="code"></b>${me >= 0 ? ' · ти – <b class="nm"></b>' : ' · ти стежиш'}</span>${!hostHere ? '<span class="warn">Ведучий не на зв\'язку</span>' : off.length ? `<span class="muted small">Не на зв'язку: <span class="offl"></span></span>` : ''}`;
   b.querySelector('.code').textContent = st.online.code.toUpperCase();
   if (me >= 0) b.querySelector('.nm').textContent = st.players[me].name;
   const o = b.querySelector('.offl'); if (o) o.textContent = off.join(', ');
@@ -348,11 +353,88 @@ function netQuit() {
   const host = Net.role === 'host';
   const d = document.createElement('div');
   d.className = 'overlay';
-  d.innerHTML = `<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="qt"><h2 id="qt">${host ? 'Завершити гру для всіх?' : 'Вийти з онлайн-гри?'}</h2><p class="muted">${host ? 'Кімната закриється, і в інших гравців гра теж завершиться.' : 'Повернутися можна з меню за тим самим кодом, поки ведучий не закрив кімнату.'}</p><div class="dbtns"><button class="btn" id="qno">Лишитися</button><button class="btn primary" id="qyes">${host ? 'Завершити' : 'Вийти'}</button></div></div>`;
+  d.innerHTML = `<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="qt"><h2 id="qt">${host ? 'Завершити гру для всіх?' : 'Вийти з онлайн-гри?'}</h2><p class="muted">${host ? '«Завершити» – гра закінчиться для всіх. «Вийти, гра триває» – ведучим стане інший гравець, а ти зможеш повернутися за кодом.' : 'Повернутися можна з меню за тим самим кодом, поки ведучий не закрив кімнату.'}</p><div class="dbtns"><button class="btn" id="qno">Лишитися</button>${host ? '<button class="btn" id="qleave">Вийти, гра триває</button>' : ''}<button class="btn primary" id="qyes">${host ? 'Завершити' : 'Вийти'}</button></div></div>`;
   const close = () => d.remove();
   d.onclick = (e) => { if (e.target === d) close(); };
   document.body.appendChild(d);
   d.querySelector('#qno').onclick = close;
   d.querySelector('#qyes').onclick = () => { close(); if (host) netEnd(); else { const c = Net.code; netLeave().then(() => { netLS.set(NET_KEY, { code: c, role: 'client' }); render(); }); } };
+  const ql = d.querySelector('#qleave');
+  if (ql) ql.onclick = () => { close(); const c = Net.code; netLS.del(NET_GAME); netLeave().then(() => { netLS.set(NET_KEY, { code: c, role: 'client' }); render(); }); };
   d.querySelector('#qyes').focus();
 }
+
+// ───────── Гравець або ведучий не на зв'язку ─────────
+// Ведучий через 20 с сам доводить хід відсутнього гравця до кінця (пропускає).
+// Якщо зник ведучий – через 15 с ведучим стає перший гравець, який на зв'язку.
+const NET_SKIP_S = 20, NET_HOST_S = 15;
+const netGone = {}; // uid → коли зник
+let netLastAuto = 0;
+function netAbsentFor(uid) {
+  if (!uid || uid === Net.uid) return 0;
+  if (netPresentUids().has(uid)) { delete netGone[uid]; return 0; }
+  if (!netGone[uid]) netGone[uid] = Date.now();
+  return (Date.now() - netGone[uid]) / 1000;
+}
+function netAutoAct() {
+  const p = st.players[st.cur], ph = st.phase;
+  if (st.moving || ['rolling', 'moving', 'over'].includes(ph) || Date.now() - netLastAuto < 1500) return;
+  netLastAuto = Date.now();
+  if (ph === 'roll') {
+    log(`${p.name} не на зв'язку – хід пропущено.`);
+    st.pendingExtra = false; st.lastClaim = st.lastClaim && st.lastClaim.by === st.cur ? st.lastClaim : null;
+    return endTurn();
+  }
+  const run = { street: 'endTurn', own: 'takeDividend', task: 'sendAnswer', result: 'endTurn', cheat: 'endTurn', msg: 'next', trap: 'afterTrap', tax: 'payTax', choose: 'chooseStreet', quarter: 'nextEvent', blitz: 'nextEvent' }[ph];
+  if (!run) return;
+  if (ph === 'street') { st.phase = 'result'; st.result = null; return endTurn(); }
+  if (ph === 'task') { clearInterval(timerId); return sendAnswer(null); }
+  if (ph === 'choose') return chooseStreet(st.choose[0]);
+  actOnce(run, () => ACT[run]());
+}
+async function netTakeover() {
+  const old = st ? st.online.host : Net.hostUid;
+  Net.role = 'host'; Net.hostUid = Net.uid; netLS.set(NET_KEY, { code: Net.code, role: 'host' });
+  Net.unsub.push(Net.g.on('act', netOnAct));
+  if (Net.status === 'lobby' || !st) {
+    try { await netDoc(Net.code).set({ status: 'lobby', host: Net.uid, seq: (Net.seq = Math.max(Net.seq + 1, Date.now())), state: '' }); } catch (e) {}
+    return render();
+  }
+  st.online.host = Net.uid;
+  if (['rolling', 'moving'].includes(st.phase)) st.phase = 'roll';
+  st.moving = false;
+  const me = st.players[netMe()], was = st.players.find((p) => p.uid === old);
+  log(`${was ? was.name : 'Ведучий'} не на зв'язку – тепер ведучий ${me ? me.name : ''}.`);
+  Net.seq = Math.max(Net.seq, Net.lastSeq);
+  netPublish(true); render();
+}
+// Хто стане ведучим: перший за порядком гравець на зв'язку (у лобі – хто раніше зайшов)
+function netHeir() {
+  const present = netPresentUids(); present.add(Net.uid);
+  if (st && st.players) { const p = st.players.find((x) => x.uid && x.uid !== Net.hostUid && present.has(x.uid)); return p ? p.uid : null; }
+  const l = netLobby().filter((x) => x.uid !== Net.hostUid); return l.length ? l[0].uid : null;
+}
+function netWatch() {
+  if (!Net.g || !Net.code || !['lobby', 'play'].includes(Net.status)) return;
+  if (Net.role === 'client') {
+    const host = (st && st.online && st.online.host) || Net.hostUid;
+    const a = netAbsentFor(host);
+    if (a >= NET_HOST_S && netHeir() === Net.uid && Net.g.connected()) netTakeover();
+  } else if (isHost() && st.players[st.cur] && st.phase !== 'over') {
+    if (netAbsentFor(st.players[st.cur].uid) >= NET_SKIP_S) netAutoAct();
+  }
+  if (st && st.online) { netBanner(); netWaitText(); }
+}
+// Текст «Зараз ходить …» з поясненням, що гравця немає
+function netWaitText() {
+  const w = document.querySelector('.waitbar span:last-child'); if (!w || !st.players[st.cur]) return;
+  const cur = st.players[st.cur], a = netAbsentFor(cur.uid);
+  const host = st.online.host, ha = netAbsentFor(host);
+  let t;
+  if (ha > 0) t = `Ведучий не на зв'язку. ${ha < NET_HOST_S ? `Через ${Math.ceil(NET_HOST_S - ha)} с гру поведе інший гравець.` : 'Передаємо гру іншому гравцю…'}`;
+  else if (a > 0) t = `<b></b> не на зв'язку. ${a < NET_SKIP_S ? `Хід пропуститься через ${Math.ceil(NET_SKIP_S - a)} с.` : 'Пропускаємо хід…'}`;
+  else t = 'Зараз ходить <b></b>. Стеж за грою.';
+  if (w.dataset.t === t) return;
+  w.dataset.t = t; w.innerHTML = t; const b = w.querySelector('b'); if (b) b.textContent = cur.name;
+}
+setInterval(netWatch, 1000);
