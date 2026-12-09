@@ -1,0 +1,27 @@
+{
+  "rules": {
+    "games": {
+      "$code": {
+        ".read": "auth != null",
+        ".write": "auth != null && ((!data.exists() && newData.child('host').val() === auth.uid) || data.child('host').val() === auth.uid)",
+        ".validate": "$code.matches(/^[a-z0-9]{4,8}$/)"
+      }
+    },
+    "rooms": {
+      "$code": {
+        ".read": "auth != null",
+        ".write": "auth != null && root.child('games/' + $code + '/host').val() === auth.uid",
+        "presence": {
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid"
+          }
+        },
+        "events": {
+          "$eid": {
+            ".write": "auth != null && !data.exists() && newData.child('by').val() === auth.uid && (newData.child('topic').val() === 'act' || root.child('games/' + $code + '/host').val() === auth.uid)"
+          }
+        }
+      }
+    }
+  }
+}
