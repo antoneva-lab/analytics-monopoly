@@ -21,7 +21,7 @@ const ACT = {
   upgradeStreet: () => upgradeStreet(), endTurn: () => endTurn(), nextEvent: () => nextEvent(), afterTrap: () => afterTrap(),
   chooseStreet: (i) => chooseStreet(i), payTax: () => payTax(), playCheat: () => playCheat(),
   exposeOpen: () => exposeOpen(), exposeWho: (i) => exposeWho(i), exposeAnswer: (k) => exposeAnswer(k), exposeClose: () => exposeClose(),
-  blitzWho: (i) => blitzWho(i), blitzAnswer: (k) => blitzAnswer(k),
+  blitzWho: (i) => blitzWho(i), blitzAnswer: (k) => blitzAnswer(k), bountyAnswer: (v) => bountyAnswer(v), bountyClose: () => bountyClose(),
   next: () => NEXT[st.next] && NEXT[st.next](), invest: (v) => { if (st.phase === 'street') { st.invest = !!v; render(); } },
 };
 // Кожна кнопка діє лише у своїй фазі гри: подвійний клік чи Enter + клік
@@ -30,7 +30,7 @@ const ACT_PHASES = {
   roll: ['roll'], openTask: ['street'], invest: ['street'], sendAnswer: ['task'], playCheat: ['street', 'task'],
   takeDividend: ['own'], upgradeStreet: ['own'], endTurn: ['result', 'cheat'], next: ['msg'], nextEvent: ['quarter', 'blitz'],
   afterTrap: ['trap'], chooseStreet: ['choose'], payTax: ['tax'], exposeWho: ['expose'],
-  exposeAnswer: ['expose'], exposeClose: ['expose'], blitzWho: ['blitz'], blitzAnswer: ['blitz'],
+  exposeAnswer: ['expose'], bountyAnswer: ['bounty'], bountyClose: ['bounty'], exposeClose: ['expose'], blitzWho: ['blitz'], blitzAnswer: ['blitz'],
 };
 function actOnce(fn, run) {
   if (!st || (ACT_PHASES[fn] && !ACT_PHASES[fn].includes(st.phase)) || st.moving) return;
@@ -61,7 +61,9 @@ function netPresentUids() {
 function netAllowed(idx, fn, hostSelf) {
   if (!st || idx < 0) return hostSelf && isHost() && netCurAbsent();
   const ch = st.cheat;
-  if (fn === 'exposeOpen') return claimOpen() && idx !== st.lastClaim.by && !['over', 'expose'].includes(st.phase);
+  if (fn === 'exposeOpen') return claimOpen() && idx !== st.lastClaim.by && !['over', 'expose', 'bounty', 'rolling', 'moving'].includes(st.phase);
+  if (fn === 'bountyAnswer') return st.phase === 'bounty' && st.bounty && st.bounty.k === idx;
+  if (fn === 'bountyClose') return st.phase === 'bounty' && st.bounty && (st.bounty.k === idx || (hostSelf && isHost()));
   if (fn === 'exposeAnswer') return st.phase === 'expose' && ch && ch.accuser === idx;
   if (fn === 'exposeClose') return st.phase === 'expose' && ch && (ch.accuser === idx || idx === st.cur || (hostSelf && netCurAbsent()));
   if (fn === 'exposeWho') return false;
@@ -78,6 +80,7 @@ function netCanInteract() {
   const me = netMe();
   if (st.phase === 'over') return isHost();
   if (st.phase === 'expose') return st.cheat && st.cheat.accuser === me;
+  if (st.phase === 'bounty') return !!st.bounty && (st.bounty.k === me || (isHost() && !!st.bounty.done));
   return me === st.cur || netCurAbsent();
 }
 
@@ -174,6 +177,7 @@ function netOnDoc(snap) {
     if (s.lastClaim && s.lastClaim.t) { s.lastClaim.t += Net.offset; s.lastClaim.until += Net.offset; }
     if (s.flash && s.flash.until) s.flash.until += Net.offset;
     if (s.cashFx && s.cashFx.at) s.cashFx.at += Net.offset;
+    if (s.bounty) { s.bounty.deadline += Net.offset; s.bounty.at += Net.offset; }
     const prevPhase = st && st.phase, first = !st;
     st = s; Net.status = 'play';
     netAnimate(first);
@@ -328,7 +332,7 @@ function netAfterRender() {
   a.querySelectorAll('.suspect, .chk').forEach((x) => x.classList.toggle('live', !!(claimOpen() && me >= 0 && me !== st.lastClaim.by)));
   if (st.phase === 'expose') a.querySelectorAll('.chips.who').forEach((x) => x.remove());
   if (!can && st.phase !== 'over') {
-    const cur = st.phase === 'expose' && st.cheat && st.cheat.accuser != null ? st.players[st.cheat.accuser] : st.players[st.cur];
+    const cur = st.phase === 'bounty' && st.bounty ? st.players[st.bounty.k] : st.phase === 'expose' && st.cheat && st.cheat.accuser != null ? st.players[st.cheat.accuser] : st.players[st.cur];
     const w = document.createElement('div'); w.className = 'waitbar';
     w.innerHTML = `<span class="dot" style="background:${cur.color}"></span><span>Зараз ходить <b></b>. Стеж за грою.</span>`;
     w.querySelector('b').textContent = cur.name;
@@ -441,12 +445,12 @@ function netWatch() {
 // Текст «Зараз ходить …» з поясненням, що гравця немає
 function netWaitText() {
   const w = document.querySelector('.waitbar span:last-child'); if (!w || !st.players[st.cur]) return;
-  const cur = st.players[st.cur], a = netAbsentFor(cur.uid);
+  const cur = st.phase === 'bounty' && st.bounty ? st.players[st.bounty.k] : st.players[st.cur], a = netAbsentFor(cur.uid);
   const host = st.online.host, ha = netAbsentFor(host);
   let t;
   if (ha > 0) t = `Ведучий не на зв'язку. ${ha < NET_HOST_S ? `Через ${Math.ceil(NET_HOST_S - ha)} с гру поведе інший гравець.` : 'Передаємо гру іншому гравцю…'}`;
   else if (a > 0) t = `<b></b> не на зв'язку. ${a < NET_SKIP_S ? `Хід пропуститься через ${Math.ceil(NET_SKIP_S - a)} с.` : 'Пропускаємо хід…'}`;
-  else t = 'Зараз ходить <b></b>. Стеж за грою.';
+  else t = st.phase === 'bounty' ? '<b></b> розв\'язує задачу після викриття.' : 'Зараз ходить <b></b>. Стеж за грою.';
   if (w.dataset.t === t) return;
   w.dataset.t = t; w.innerHTML = t; const b = w.querySelector('b'); if (b) b.textContent = cur.name;
 }
@@ -455,5 +459,13 @@ setInterval(netWatch, 1000);
 // Щосекунди: зникання кнопки «Перевірити» й підсумку перевірки, коли їхній час минув
 function netClaimTick() {
   if (!claimOpen()) document.querySelectorAll('.chk').forEach((x) => x.remove());
+  // Таймер задачі після викриття: відлік у всіх, по завершенні ведучий фіксує «час вийшов»
+  if (st.phase === 'bounty' && st.bounty && !st.bounty.done) {
+    const left = Math.max(0, st.bounty.deadline - Date.now()), s = Math.ceil(left / 1000), el = document.getElementById('btimer');
+    if (el) { el.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; el.classList.toggle('low', s <= 15); }
+    if (left <= 0 && isHost()) bountyAnswer(null);
+  }
+  // Хто розв'язує пішов – закриваємо задачу
+  if (isHost() && st.phase === 'bounty' && st.bounty && netAbsentFor(st.players[st.bounty.k].uid) >= NET_SKIP_S) { if (!st.bounty.done) bountyAnswer(null); else bountyClose(); }
   if (st.flash && Date.now() >= st.flash.until) document.querySelectorAll('.flash').forEach((x) => x.remove());
 }

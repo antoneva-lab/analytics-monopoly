@@ -353,7 +353,7 @@ function playCheatOnline() {
   if (SLOTS[s.slot].every((pos) => st.streets[pos].owner === st.cur) && !p.monos.includes(s.d)) { p.monos.push(s.d); addCash(p, REWARD.monopoly, `монополія на домен «${DOMAINS[s.d].name}»`); mono = true; }
   const right = t.type === 'num' ? N(t.ans) : t.options.find((o) => o.ok).text;
   const fake = fakeAnswer(t);
-  st.cheat = { by: st.cur, k, pos: p.pos, topic: s.topic, options, accuser: null, done: null, gain, fine: inv ? REWARD.cheatFine * 2 : REWARD.cheatFine };
+  st.cheat = { by: st.cur, k, pos: p.pos, topic: s.topic, options, accuser: null, done: null, gain, fine: inv ? REWARD.cheatFine * 2 : REWARD.cheatFine, task: JSON.parse(JSON.stringify(t)) };
   st.lastClaim = { by: st.cur, pos: p.pos, topic: s.topic, cheat: true, shown: fake, right, t: Date.now(), until: Date.now() + CLAIM_WIN }; st.flash = null;
   st.result = { ok: true, timeout: false, gain, shown: right, halved: st.halved, claim: p.pos, royalty: null, mono, cheat: true };
   st.phase = 'result'; save(); render();
@@ -381,10 +381,15 @@ function challenge(idx) {
     const c = st.cheat;
     addCash(who, -((c.gain || REWARD.free) + (c.fine || REWARD.cheatFine)), `викрита чит-карта на «${c.topic}»`);
     if (st.streets[c.pos].owner === c.by) { st.streets[c.pos].owner = null; st.streets[c.pos].level = 0; }
-    addCash(acc, REWARD.catcher, 'викрив чит-карту');
-    fx = [{ k: lc.by, v: -((c.gain || REWARD.free) + (c.fine || REWARD.cheatFine)) }, { k: idx, v: REWARD.catcher }];
+    fx = [{ k: lc.by, v: -((c.gain || REWARD.free) + (c.fine || REWARD.cheatFine)) }];
     acc.caught = (acc.caught || 0) + 1; who.correct = Math.max(0, who.correct - 1); who.qc = Math.max(0, who.qc - 1);
-    v = { ok: true, title: 'Чит-карту викрито', text: `«${lc.topic}»: показано ${lc.shown}, а правильно – ${lc.right}. Чит-карту гравця ${who.name} викрито (перевірка – ${acc.name}). ${who.name}: –${USD(c.gain)} і ${USD(c.fine)} штрафу, вулиця звільнилася. ${acc.name}: +${USD(REWARD.catcher)}.` };
+    v = { ok: true, title: 'Чит-карту викрито', text: `«${lc.topic}»: показано ${lc.shown} – це неправильно. Чит-карту гравця ${who.name} викрито (перевірка – ${acc.name}). ${who.name}: –${USD(c.gain)} і ${USD(c.fine)} штрафу, вулиця звільнилася. Тепер ${acc.name} розв'язує цю задачу: правильно – вулиця й +${USD(REWARD.catcher)}.` };
+    // Бонус: той, хто викрив, розв'язує ту саму задачу. Поточний крок гри ставимо на паузу.
+    if (c.task && !['rolling', 'moving'].includes(st.phase)) {
+      const secs = st.timer || 60;
+      st.bounty = { k: idx, pos: c.pos, topic: c.topic, task: c.task, secs, deadline: Date.now() + secs * 1000, back: st.phase, at: Date.now(), done: null };
+      st.phase = 'bounty';
+    }
     st.cheat = null;
   } else {
     addCash(acc, REWARD.falseAlarm, `хибна перевірка відповіді ${who.name}`);
@@ -408,7 +413,51 @@ function lastAnsHTML() {
   const me = netMe(), lc = st.lastClaim; if (me < 0 || me === lc.by) return '';
   return `<div class="lastans chk"><span>Відповідь гравця ${esc(st.players[lc.by].name)} на «${esc(lc.topic)}»: <b>${esc(lc.shown || '')}</b></span>${checkBtn()}</div>`;
 }
-const flashHTML = () => st && st.online && st.flash && Date.now() < st.flash.until && !(st.phase === 'result' && st.result && st.result.verdict) ? `<div class="flash">${verdictHTML(st.flash)}</div>` : '';
+const flashHTML = () => st && st.online && st.flash && Date.now() < st.flash.until && st.phase !== 'bounty' && !(st.phase === 'result' && st.result && st.result.verdict) ? `<div class="flash">${verdictHTML(st.flash)}</div>` : '';
+function bountyAnswer(raw) {
+  const b = st.bounty; if (st.phase !== 'bounty' || !b || b.done) return;
+  const t = b.task; let ok = false, shown = '—';
+  if (raw !== null && raw !== undefined) {
+    if (t.type === 'num') { const v = norm(raw); if (v === '' || isNaN(Number(v))) return; ok = Number(v) === t.ans; shown = String(raw); }
+    else { if (!t.options[raw]) return; ok = t.options[raw].ok; shown = t.options[raw].text; }
+  }
+  const acc = st.players[b.k], s = st.streets[b.pos];
+  if (ok) {
+    if (s.owner === null) s.owner = b.k;
+    addCash(acc, REWARD.catcher, `розв'язав задачу «${b.topic}» після викриття`);
+    st.cashFx = { id: ((st.cashFx && st.cashFx.id) || 0) + 1, at: Date.now(), items: [{ k: b.k, v: REWARD.catcher }] };
+    log(`${acc.name} розв'язав задачу «${b.topic}»: вулиця й +${USD(REWARD.catcher)}.`);
+  } else log(`«${b.topic}»: після викриття задачу не розв'язано, вулиця вільна.`);
+  b.done = { ok, shown, timeout: raw === null || raw === undefined };
+  save(); render();
+}
+function bountyClose() {
+  const b = st.bounty; if (st.phase !== 'bounty' || !b || !b.done) return;
+  if (b.back === 'task' && st.task && st.task.deadline) st.task.deadline += Date.now() - b.at;
+  st.phase = b.back; st.bounty = null; st.flash = null;
+  save(); render();
+}
+function bountyHTML() {
+  const b = st.bounty, t = b.task, acc = st.players[b.k], mine = !st.online || netMe() === b.k;
+  const right = t.type === 'num' ? N(t.ans) : t.options.find((o) => o.ok).text;
+  const head = `<div class="chips"><span class="chip" style="--dc:#D62839">Після викриття</span></div>`;
+  if (!b.done) {
+    const input = t.type === 'num'
+      ? `<form onsubmit="event.preventDefault();act('bountyAnswer',this.a.value)"><label class="fmt">${esc(t.fmt || '')}</label><input id="answer" name="a" autocomplete="off" inputmode="decimal" placeholder="Відповідь"><button class="btn primary">Відповісти</button></form>`
+      : `<div class="opts">${t.options.map((o, i) => `<button class="opt" onclick="act('bountyAnswer',${i})"><span>${'ABCD'[i]}</span>${esc(o.text)}</button>`).join('')}</div>`;
+    return `${head}<div class="taskhead"><span class="chip" style="--dc:#1F5D8C">«${esc(b.topic)}»</span><span class="timer" id="btimer"></span></div>
+      <p class="muted">${mine ? `Чит викрито. Розв'яжи задачу правильно – і вулиця «${esc(b.topic)}» твоя, плюс ${USD(REWARD.catcher)}.` : `${esc(acc.name)} розв'язує задачу, на якій викрили чит. Правильно – вулиця й ${USD(REWARD.catcher)}.`}</p>
+      <p class="q">${esc(t.q)}</p>${vizHTML(t.viz)}${mine ? input : ''}`;
+  }
+  const d = b.done, steps = Array.isArray(t.how) ? `<ol class="steps">${t.how.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>` : `<p>${esc(t.how || '')}</p>`;
+  return `${head}<h2>${d.ok ? `Вулиця «${esc(b.topic)}» – гравця ${esc(acc.name)}` : d.timeout ? 'Час вийшов' : 'Не розв\'язано'}</h2>
+    <p class="muted">${d.ok ? `Правильна відповідь: вулиця й +${USD(REWARD.catcher)}.` : 'Вулиця лишається вільною.'}</p>
+    <div class="ans ${d.ok ? 'good' : 'wrong'}"><i>${d.ok ? '✓' : '✕'}</i><div><span>Відповідь гравця ${esc(acc.name)}</span><b>${esc(d.shown)}</b></div></div>
+    ${d.ok ? '' : `<div class="ans good"><i>✓</i><div><span>Правильна відповідь</span><b>${esc(right)}</b></div></div>`}
+    <div class="recap"><span>Задача · ${esc(b.topic)}</span><p class="q">${esc(t.q)}</p>${vizHTML(t.viz)}</div>
+    <div class="solve"><h4>Розв'язання</h4>${steps}</div>${t.sol ? `<div class="solviz"><h4>Правильний графік</h4>${vizHTML(t.sol)}</div>` : ''}
+    <button class="btn primary" onclick="act('bountyClose')">Повернутися до гри</button>`;
+}
 const verdictHTML = (v) => `<div class="note verdict ${v.ok ? 'caught' : 'honest'}"><b>${esc(v.title)}</b> ${esc(v.text)}</div>`;
 const checkBtn = () => `<button class="chkbtn" onclick="act('exposeOpen')"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>Перевірити</button>`;
 function exposeOpen() { if (!st.cheat || st.phase !== 'roll') return; st.back = 'roll'; st.phase = 'expose'; st.cheat.accuser = null; save(); render(); }
@@ -832,6 +881,7 @@ function renderAction() {
         <p>Вулиця твоя, +${USD(REWARD.cheat)}. До наступного кидка інші гравці можуть знайти, що не так у звіті.</p>
         <button class="btn primary" onclick="act('endTurn')">Далі</button>`;
     }
+    case 'bounty': return bountyHTML();
     case 'expose': {
       const c = st.cheat, card = CHEATS[c.k], cheater = st.players[c.by];
       const who = st.players.map((q, i) => i === c.by ? '' : `<button class="who${c.accuser === i ? ' on' : ''}" style="--pc:${q.color}" onclick="act('exposeWho',${i})" ${c.done ? 'disabled' : ''}><span class="dot" style="background:${q.color}"></span>${esc(q.name)}</button>`).join('');
@@ -1206,7 +1256,7 @@ function rulesBody() {
       </div>
       <p class="rnote">Капітал може піти в мінус.</p>`;
     case 'events': return `<div class="rlist">
-      ${item('cheat', 'red', 'Чит-карта', 'Одна на старті, ще одну можна отримати в «Скарбниці». На вільній вулиці замість відповіді: вулиця твоя і +$5 000. До наступного кидка інший гравець може назвати, що не так у звіті: тоді шахрай повертає $5 000, платить $5 000 штрафу й втрачає вулицю, а викривач отримує +$3 000. Хибне звинувачення – –$2 000. Онлайн чит прихований: після кожної зайнятої вулиці всі бачать відповідь гравця. З чит-картою вона правдоподібна, але неправильна. Помітив помилку – тисни «Перевірити»: якщо там чит, шахрай повертає гроші, платить штраф і втрачає вулицю, а ти отримуєш +$3 000; якщо відповідь правильна – –$2 000.', amt('+$5 000', 'good') + amt('–$10 000', 'bad'))}
+      ${item('cheat', 'red', 'Чит-карта', 'Одна на старті, ще одну можна отримати в «Скарбниці». На вільній вулиці замість відповіді: вулиця твоя і +$5 000. До наступного кидка інший гравець може назвати, що не так у звіті: тоді шахрай повертає $5 000, платить $5 000 штрафу й втрачає вулицю, а викривач отримує +$3 000. Хибне звинувачення – –$2 000. Онлайн чит прихований: після кожної зайнятої вулиці всі бачать відповідь гравця. З чит-картою вона правдоподібна, але неправильна. Помітив помилку – тисни «Перевірити» (протягом 30 с): якщо там чит, шахрай повертає гроші, платить штраф і втрачає вулицю, а ти розв\'язуєш ту саму задачу – правильно: вулиця твоя і +$3 000. Якщо відповідь була правильна – –$2 000.', amt('+$5 000', 'good') + amt('–$10 000', 'bad'))}
       ${item('chart', 's0', 'Квартальний звіт', 'Кожні 5 раундів (приблизно раз на коло): податок $1 000 за кожну вулицю, а найточніший аналітик кварталу отримує бонус.', amt('+$3 000', 'good'))}
       ${item('dice', 'red', 'Дублі', 'Дубль – ще один хід. Третій дубль поспіль – на аудит.')}
       ${item('pen', 's2', 'Як вводити відповідь', 'Число – так, як просить умова. Пробіли, $ і % не важать, кома й крапка однакові.')}
