@@ -6137,7 +6137,7 @@ function endTurn() {
   } while (++guard < 20);
   if (newRound) {
     st.queue = [];
-    if ((st.round - 1) % 3 === 0) st.queue.push('quarter');
+    if ((st.round - 1) % 5 === 0) st.queue.push('quarter');
   }
   nextEvent();
 }
@@ -6151,7 +6151,7 @@ function nextEvent() {
 
 // Квартальний звіт: податок за вулиці й бонус найточнішому аналітику кварталу
 function startQuarter() {
-  const q = Math.floor((st.round - 1) / 3);
+  const q = Math.floor((st.round - 1) / 5);
   const rows = st.players.map((p, i) => {
     const streets = Object.values(st.streets).filter((s) => s.owner === i).length;
     return { i, name: p.name, color: p.color, streets, tax: -1000 * streets, acc: p.qt ? p.qc / p.qt : -1, qc: p.qc, qt: p.qt };
@@ -6702,7 +6702,7 @@ function estimate() {
   // ~1,45 хв на хід (третина ходів без завдання, дублі дають додаткові), плюс квартальні звіти
   const n = setup.players.length, rounds = setup.rounds || 12;
   const per = setup.timer === 0 ? 1.8 : setup.timer === 180 ? 1.7 : setup.timer === 60 ? 1.1 : 1.45;
-  const min = n * rounds * per + Math.floor((rounds - 1) / 3);
+  const min = n * rounds * per + Math.floor((rounds - 1) / 5);
   const lo = Math.round(min / 5) * 5;
   return `${setup.rounds ? '' : 'до '}${lo}–${lo + 10} хв для ${n} гравців`;
 }
@@ -6770,7 +6770,7 @@ function rulesBody() {
       <p class="rnote">Капітал може піти в мінус.</p>`;
     case 'events': return `<div class="rlist">
       ${item('cheat', 'red', 'Чит-карта', 'Одна на старті, ще одну можна отримати в «Скарбниці». На вільній вулиці замість відповіді: вулиця твоя і +$5 000. До наступного кидка інший гравець може назвати, що не так у звіті: тоді шахрай повертає $5 000, платить $5 000 штрафу й втрачає вулицю, а викривач отримує +$3 000. Хибне звинувачення – –$2 000.', amt('+$5 000', 'good') + amt('–$10 000', 'bad'))}
-      ${item('chart', 's0', 'Квартальний звіт', 'Кожні 3 раунди: податок $1 000 за кожну вулицю, а найточніший аналітик кварталу отримує бонус.', amt('+$3 000', 'good'))}
+      ${item('chart', 's0', 'Квартальний звіт', 'Кожні 5 раундів (приблизно раз на коло): податок $1 000 за кожну вулицю, а найточніший аналітик кварталу отримує бонус.', amt('+$3 000', 'good'))}
       ${item('dice', 'red', 'Дублі', 'Дубль – ще один хід. Третій дубль поспіль – на аудит.')}
       ${item('pen', 's2', 'Як вводити відповідь', 'Число – так, як просить умова. Пробіли, $ і % не важать, кома й крапка однакові.')}
     </div>`;
