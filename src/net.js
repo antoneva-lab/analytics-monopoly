@@ -29,7 +29,7 @@ const ACT = {
 const ACT_PHASES = {
   roll: ['roll'], openTask: ['street'], invest: ['street'], sendAnswer: ['task'], playCheat: ['street', 'task'],
   takeDividend: ['own'], upgradeStreet: ['own'], endTurn: ['result', 'cheat'], next: ['msg'], nextEvent: ['quarter', 'blitz'],
-  afterTrap: ['trap'], chooseStreet: ['choose'], payTax: ['tax'], exposeOpen: ['roll'], exposeWho: ['expose'],
+  afterTrap: ['trap'], chooseStreet: ['choose'], payTax: ['tax'], exposeOpen: ['roll', 'result'], exposeWho: ['expose'],
   exposeAnswer: ['expose'], exposeClose: ['expose'], blitzWho: ['blitz'], blitzAnswer: ['blitz'],
 };
 function actOnce(fn, run) {
@@ -61,7 +61,7 @@ function netPresentUids() {
 function netAllowed(idx, fn, hostSelf) {
   if (!st || idx < 0) return hostSelf && isHost() && netCurAbsent();
   const ch = st.cheat;
-  if (fn === 'exposeOpen') return st.phase === 'roll' && !!st.lastClaim && idx !== st.lastClaim.by;
+  if (fn === 'exposeOpen') return ['roll', 'result'].includes(st.phase) && !!st.lastClaim && idx !== st.lastClaim.by;
   if (fn === 'exposeAnswer') return st.phase === 'expose' && ch && ch.accuser === idx;
   if (fn === 'exposeClose') return st.phase === 'expose' && ch && (ch.accuser === idx || idx === st.cur || (hostSelf && netCurAbsent()));
   if (fn === 'exposeWho') return false;
@@ -322,8 +322,7 @@ function netAfterRender() {
   const can = netCanInteract();
   a.classList.toggle('watching', !can);
   const me = netMe();
-  const sus = a.querySelector('.suspect');
-  if (sus) sus.classList.toggle('live', !!(st.lastClaim && me >= 0 && me !== st.lastClaim.by));
+  a.querySelectorAll('.suspect, .chk').forEach((x) => x.classList.toggle('live', !!(st.lastClaim && me >= 0 && me !== st.lastClaim.by)));
   if (st.phase === 'expose') a.querySelectorAll('.chips.who').forEach((x) => x.remove());
   if (!can && st.phase !== 'over') {
     const cur = st.phase === 'expose' && st.cheat && st.cheat.accuser != null ? st.players[st.cheat.accuser] : st.players[st.cur];

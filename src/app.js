@@ -351,23 +351,52 @@ function playCheatOnline() {
   addCash(p, gain, `правильна відповідь на «${s.topic}»${inv ? ' зі ставкою' : ''}`);
   let mono = false;
   if (SLOTS[s.slot].every((pos) => st.streets[pos].owner === st.cur) && !p.monos.includes(s.d)) { p.monos.push(s.d); addCash(p, REWARD.monopoly, `монополія на домен «${DOMAINS[s.d].name}»`); mono = true; }
-  st.cheat = { by: st.cur, k, pos: p.pos, topic: s.topic, options, accuser: null, done: null, gain, fine: inv ? REWARD.cheatFine * 2 : REWARD.cheatFine };
-  st.lastClaim = { by: st.cur, pos: p.pos, topic: s.topic, cheat: true, rep: CHEATS[k].r };
   const right = t.type === 'num' ? N(t.ans) : t.options.find((o) => o.ok).text;
+  const fake = fakeAnswer(t);
+  st.cheat = { by: st.cur, k, pos: p.pos, topic: s.topic, options, accuser: null, done: null, gain, fine: inv ? REWARD.cheatFine * 2 : REWARD.cheatFine };
+  st.lastClaim = { by: st.cur, pos: p.pos, topic: s.topic, cheat: true, shown: fake, right };
   st.result = { ok: true, timeout: false, gain, shown: right, halved: st.halved, claim: p.pos, royalty: null, mono, cheat: true };
   st.phase = 'result'; save(); render();
 }
-// Онлайн: будь-хто може перевірити останню зайняту вулицю. Чесний звіт – штраф тому, хто перевіряв.
+// Чит-карта онлайн показує іншим правдоподібну, але неправильну відповідь
+function fakeAnswer(t) {
+  if (t.type !== 'num') { const w = t.options.filter((o) => !o.ok); return w.length ? R.pick(w).text : t.options[0].text; }
+  const a = +t.ans, dec = (String(t.ans).split('.')[1] || '').length;
+  for (let i = 0; i < 20; i++) {
+    let v = a * R.pick([0.5, 0.75, 0.8, 1.2, 1.25, 1.5, 2]);
+    // Округлюємо так само «кругло», як і правильна відповідь (12 500 → 15 600, а не 15 625)
+    let step = 1; if (!dec) { let x = Math.abs(Math.round(a)); while (x && x % 10 === 0 && step < 1000) { x /= 10; step *= 10; } }
+    v = dec ? +v.toFixed(dec) : Math.round(v / step) * step;
+    if (v !== a) return N(v);
+  }
+  return N(a + 1);
+}
+// Онлайн: будь-хто, крім автора, може перевірити останню відповідь – поки результат на екрані або до наступного кидка
 function challenge(idx) {
   const lc = st.lastClaim;
-  if (st.phase !== 'roll' || !lc || idx === lc.by || !st.players[idx]) return;
-  if (lc.cheat && st.cheat && !st.cheat.done) { exposeOpen(); if (st.phase === 'expose') exposeWho(idx); return; }
+  if (!['roll', 'result'].includes(st.phase) || !lc || idx === lc.by || !st.players[idx]) return;
   const acc = st.players[idx], who = st.players[lc.by];
-  addCash(acc, REWARD.falseAlarm, `хибна перевірка звіту ${who.name}`);
+  let v;
+  if (lc.cheat && st.cheat && !st.cheat.done) {
+    const c = st.cheat;
+    addCash(who, -((c.gain || REWARD.free) + (c.fine || REWARD.cheatFine)), `викрита чит-карта на «${c.topic}»`);
+    if (st.streets[c.pos].owner === c.by) { st.streets[c.pos].owner = null; st.streets[c.pos].level = 0; }
+    addCash(acc, REWARD.catcher, 'викрив чит-карту');
+    acc.caught = (acc.caught || 0) + 1; who.correct = Math.max(0, who.correct - 1); who.qc = Math.max(0, who.qc - 1);
+    v = { ok: true, title: 'Чит-карту викрито', text: `«${lc.topic}»: показано ${lc.shown}, а правильно – ${lc.right}. Чит-карту гравця ${who.name} викрито (перевірка – ${acc.name}). ${who.name}: –${USD(c.gain)} і ${USD(c.fine)} штрафу, вулиця звільнилася. ${acc.name}: +${USD(REWARD.catcher)}.` };
+    st.cheat = null;
+  } else {
+    addCash(acc, REWARD.falseAlarm, `хибна перевірка відповіді ${who.name}`);
+    v = { ok: false, title: 'Відповідь правильна', text: `«${lc.topic}»: відповідь гравця ${who.name} правильна. ${acc.name}: ${USD(REWARD.falseAlarm)} за хибну перевірку.` };
+  }
+  log(v.text);
   st.lastClaim = null;
-  st.msg = { icon: 'cheat', title: 'Звіт чесний', text: `${acc.name} перевірив звіт ${who.name} по «${lc.topic}» – усе чесно. ${USD(REWARD.falseAlarm)} тому, хто перевіряв.` };
+  if (st.phase === 'result') st.result.verdict = v;
+  else st.msg = { icon: 'cheat', title: v.title, text: v.text };
   save(); render();
 }
+const verdictHTML = (v) => `<div class="note verdict ${v.ok ? 'caught' : 'honest'}"><b>${esc(v.title)}</b> ${esc(v.text)}</div>`;
+const checkBtn = () => `<button class="chkbtn" onclick="act('exposeOpen')"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>Перевірити</button>`;
 function exposeOpen() { if (!st.cheat || st.phase !== 'roll') return; st.back = 'roll'; st.phase = 'expose'; st.cheat.accuser = null; save(); render(); }
 function exposeWho(i) { if (st.phase !== 'expose' || i === st.cheat.by || st.cheat.done) return; st.cheat.accuser = i; render(); }
 function exposeAnswer(k) {
@@ -461,7 +490,7 @@ function sendAnswer(raw) {
     addCash(p, gain, `правильна відповідь на «${s.topic}»${st.invest ? ' зі ставкою' : ''}`);
     if (st.mode === 'free') {
       s.owner = st.cur;
-      st.lastClaim = { by: st.cur, pos: p.pos, topic: s.topic, cheat: false, rep: CHEATS[R.int(0, CHEATS.length - 1)].c };
+      st.lastClaim = { by: st.cur, pos: p.pos, topic: s.topic, cheat: false, shown: t.type === 'num' ? N(t.ans) : t.options.find((o) => o.ok).text };
       const slotOwned = SLOTS[s.slot].every((pos) => st.streets[pos].owner === st.cur);
       if (slotOwned && !p.monos.includes(s.d)) { p.monos.push(s.d); addCash(p, REWARD.monopoly, `монополія на домен «${DOMAINS[s.d].name}»`); }
     }
@@ -750,7 +779,7 @@ function renderAction() {
     case 'roll':
     case 'rolling':
     case 'moving':
-      return `${noteHTML(st.msg)}${st.online ? (st.lastClaim && st.phase === 'roll' && st.lastClaim.by !== st.cur ? `<div class="suspect">${badge('cheat', 'red')}<div><b>Звіт гравця ${esc(st.players[st.lastClaim.by].name)} · «${esc(st.lastClaim.topic)}»</b><p class="rep">«${esc(st.lastClaim.rep || '')}»</p><p>Бачиш порушення – перевіряй. Якщо звіт чесний, заплатиш ${USD(-REWARD.falseAlarm)}.</p><button class="btn" onclick="act('exposeOpen')">Перевірити</button></div></div>` : '') : st.cheat && st.phase === 'roll' && st.cheat.by !== st.cur ? `<div class="suspect">${badge('cheat', 'red')}<div><b>Підозрілий звіт від ${esc(st.players[st.cheat.by].name)}</b><p>«${esc(CHEATS[st.cheat.k].r)}»</p><button class="btn" onclick="act('exposeOpen')">Викрити</button></div></div>` : ''}
+      return `${noteHTML(st.msg)}${st.online ? (st.lastClaim && st.phase === 'roll' && st.lastClaim.by !== netMe() && netMe() >= 0 ? `<div class="lastans chk"><span>Відповідь гравця ${esc(st.players[st.lastClaim.by].name)} на «${esc(st.lastClaim.topic)}»: <b>${esc(st.lastClaim.shown || '')}</b></span>${checkBtn()}</div>` : '') : st.cheat && st.phase === 'roll' && st.cheat.by !== st.cur ? `<div class="suspect">${badge('cheat', 'red')}<div><b>Підозрілий звіт від ${esc(st.players[st.cheat.by].name)}</b><p>«${esc(CHEATS[st.cheat.k].r)}»</p><button class="btn" onclick="act('exposeOpen')">Викрити</button></div></div>` : ''}
         <p class="muted yourturn">${esc(p.name)}, твій хід.</p>
         <button class="btn primary accent" ${st.phase !== 'roll' ? 'disabled' : ''} onclick="act('roll')">${st.phase === 'rolling' ? 'Кубики котяться…' : 'Кинути кубики'}</button>
         <p class="hint kbd">Пробіл або Enter – кинути</p>`;
@@ -815,18 +844,19 @@ function renderAction() {
         : `<div class="opts">${t.options.map((o, i) => `<button class="opt" onclick="act('sendAnswer',${i})"><span>${'ABCD'[i]}</span>${esc(o.text)}</button>`).join('')}</div>`;
       return `<div class="taskhead"><span class="chip" style="--dc:${DOMAIN_COLORS[st.streets[p.pos].slot]}">${DOMAINS[t.d].name} · ${esc(st.streets[p.pos].topic)}</span>${t.deadline ? '<span class="timer" id="timer"></span>' : ''}</div>
         ${t.deadline ? '<div class="tbar"><i id="tbar"></i></div>' : ''}${t.secs && t.secs < st.timer ? '<p class="muted">Яма «Часовий пояс у SQL»: часу вдвічі менше.</p>' : ''}
-        <p class="q">${esc(t.q)}</p>${vizHTML(t.viz)}${input}${st.online && st.mode === 'free' && p.cheats > 0 ? `<button class="btn cheatbtn mine" onclick="act('playCheat')">${badge('cheat', 'red')}<span><b>Зіграти чит-карту</b><small>Для інших – звичайна правильна відповідь, +${USD(st.invest ? REWARD.freeInv : REWARD.free)}${st.invest ? ' (зі ставкою)' : ''}. Але після твого ходу будь-хто може перевірити звіт: викриють – повернеш гроші, заплатиш ${USD(st.invest ? REWARD.cheatFine * 2 : REWARD.cheatFine)} штрафу${st.invest ? ' (подвійного через ставку)' : ''} й втратиш вулицю.</small></span></button>` : ''}`;
+        <p class="q">${esc(t.q)}</p>${vizHTML(t.viz)}${input}${st.online && st.mode === 'free' && p.cheats > 0 ? `<button class="btn cheatbtn mine" onclick="act('playCheat')">${badge('cheat', 'red')}<span><b>Зіграти чит-карту</b><small>Вулиця твоя, +${USD(st.invest ? REWARD.freeInv : REWARD.free)}${st.invest ? ' (зі ставкою)' : ''}, а іншим покажемо правдоподібну, але неправильну відповідь. Хто помітить і перевірить – ти повернеш гроші, заплатиш ${USD(st.invest ? REWARD.cheatFine * 2 : REWARD.cheatFine)} штрафу${st.invest ? ' (подвійного через ставку)' : ''} й втратиш вулицю.</small></span></button>` : ''}`;
     }
     case 'result': {
       const r = st.result, t = st.task;
-      if (r.cheat && st.cheat && netMe() === st.cheat.by) {
-        const card = CHEATS[st.cheat.k];
-        return `<div class="msghead">${badge('cheat', 'red', 'big')}<h2>Звіт здано</h2></div>
-        <div class="report"><small>Твій звіт по «${esc(st.cheat.topic)}» – бачиш лише ти</small><p>«${esc(card.r)}»</p></div>
-        <p>Для інших це правильна відповідь: вулиця твоя, +${USD(r.gain)}. Інші бачать цей звіт і до наступного кидка можуть його перевірити.</p>
+      const right = t.type === 'num' ? N(t.ans) : t.options.find((o) => o.ok).text;
+      if (r.cheat && netMe() === st.cur) {
+        const lc = st.lastClaim;
+        return `<div class="msghead">${badge('cheat', 'red', 'big')}<h2>Чит-карту зіграно</h2></div>
+        ${r.verdict ? verdictHTML(r.verdict) : `<p>Для інших вулиця твоя, +${USD(r.gain)}. Але їм показано <b>неправильну</b> відповідь – хто помітить, може перевірити до наступного кидка.</p>
+        <div class="ans wrong"><i>✕</i><div><span>Бачать інші</span><b>${esc(lc ? lc.shown : '')}</b></div></div>
+        <div class="ans good"><i>✓</i><div><span>Правильна відповідь</span><b>${esc(right)}</b></div></div>`}
         <button class="btn primary" onclick="act('endTurn')">Далі</button>`;
       }
-      const right = t.type === 'num' ? N(t.ans) : t.options.find((o) => o.ok).text;
       if (st.online && r.ok && r.claim != null && netMe() !== st.cur) {
         const who = st.players[st.cur];
         return `<div class="res ok">
@@ -834,10 +864,11 @@ function renderAction() {
           <div class="rt">Відповідь прийнято</div>
           <div class="amt" id="amt">+${USD(r.gain)}</div></div>
           <p>Вулиця «${esc(st.streets[r.claim].topic)}» тепер належить гравцю ${esc(who.name)}. Відповідь і розв'язання бачить лише ${esc(who.name)}.</p>
-          ${st.lastClaim && st.lastClaim.rep ? `<div class="report"><small>Звіт гравця ${esc(who.name)} – перевірити можна до наступного кидка</small><p>«${esc(st.lastClaim.rep)}»</p></div>` : ''}
+
           ${r.royalty ? `<p class="muted">${esc(r.royalty.name)} отримує роялті +${USD(r.royalty.v)}.</p>` : ''}
           ${r.mono ? `<div class="note"><b>Монополія!</b> Усі вулиці домену – гравця ${esc(who.name)}: +${USD(REWARD.monopoly)}.</div>` : ''}
           <div class="recap"><span>Задача · ${esc(st.streets[r.claim].topic)}</span><p class="q">${esc(t.q)}</p>${vizHTML(t.viz)}</div>
+          ${r.verdict ? verdictHTML(r.verdict) : st.lastClaim ? `<div class="ans good chk"><i>✓</i><div><span>Відповідь гравця ${esc(who.name)}</span><b>${esc(st.lastClaim.shown)}</b><p class="chkhint">Здається, що неправильно? ${checkBtn()}<small>Якщо відповідь правильна – ти платиш ${USD(-REWARD.falseAlarm)}.</small></p></div></div>` : ''}
           <button class="btn primary" onclick="act('endTurn')">Далі</button>`;
       }
       const recap = `<div class="recap"><span>Задача · ${esc(st.streets[p.pos].topic)}</span><p class="q">${esc(t.q)}</p>${vizHTML(t.viz)}</div>`;
@@ -851,7 +882,7 @@ function renderAction() {
           <div class="amt" id="amt">${r.gain > 0 ? '+' : ''}${USD(r.gain)}</div></div>
         <div class="ans ${r.ok ? 'good' : 'wrong'}"><i>${r.ok ? '✓' : '✕'}</i><div><span>Твоя відповідь</span><b>${esc(r.shown)}</b>${whyNot ? `<p class="whynot"><em>Чому ні:</em> ${esc(whyNot)}</p>` : ''}</div></div>
         ${r.ok ? '' : `<div class="ans good"><i>✓</i><div><span>Правильна відповідь</span><b>${esc(right)}</b></div></div>`}
-        ${st.online && r.claim != null && st.lastClaim && st.lastClaim.rep ? `<div class="report"><small>Твій звіт для інших – чесний</small><p>«${esc(st.lastClaim.rep)}»</p></div>` : ''}
+        ${r.verdict ? verdictHTML(r.verdict) : ''}
         ${r.royalty ? `<p class="muted">${esc(r.royalty.name)} отримує роялті +${USD(r.royalty.v)}.</p>` : ''}
         ${r.halved ? '<p class="muted">Нагороду зменшено вдвічі через яму «Дублі подій у трекінгу».</p>' : ''}
         ${r.mono ? `<div class="note"><b>Монополія!</b> Усі вулиці домену твої: +${USD(REWARD.monopoly)}.</div>` : ''}
@@ -1159,7 +1190,7 @@ function rulesBody() {
       </div>
       <p class="rnote">Капітал може піти в мінус.</p>`;
     case 'events': return `<div class="rlist">
-      ${item('cheat', 'red', 'Чит-карта', 'Одна на старті, ще одну можна отримати в «Скарбниці». На вільній вулиці замість відповіді: вулиця твоя і +$5 000. До наступного кидка інший гравець може назвати, що не так у звіті: тоді шахрай повертає $5 000, платить $5 000 штрафу й втрачає вулицю, а викривач отримує +$3 000. Хибне звинувачення – –$2 000. Онлайн чит прихований: кожна зайнята вулиця показує всім короткий звіт гравця. Чесний звіт коректний, звіт з чит-карти має порушення – помітив його, тисни «Перевірити».', amt('+$5 000', 'good') + amt('–$10 000', 'bad'))}
+      ${item('cheat', 'red', 'Чит-карта', 'Одна на старті, ще одну можна отримати в «Скарбниці». На вільній вулиці замість відповіді: вулиця твоя і +$5 000. До наступного кидка інший гравець може назвати, що не так у звіті: тоді шахрай повертає $5 000, платить $5 000 штрафу й втрачає вулицю, а викривач отримує +$3 000. Хибне звинувачення – –$2 000. Онлайн чит прихований: після кожної зайнятої вулиці всі бачать відповідь гравця. З чит-картою вона правдоподібна, але неправильна. Помітив помилку – тисни «Перевірити»: якщо там чит, шахрай повертає гроші, платить штраф і втрачає вулицю, а ти отримуєш +$3 000; якщо відповідь правильна – –$2 000.', amt('+$5 000', 'good') + amt('–$10 000', 'bad'))}
       ${item('chart', 's0', 'Квартальний звіт', 'Кожні 5 раундів (приблизно раз на коло): податок $1 000 за кожну вулицю, а найточніший аналітик кварталу отримує бонус.', amt('+$3 000', 'good'))}
       ${item('dice', 'red', 'Дублі', 'Дубль – ще один хід. Третій дубль поспіль – на аудит.')}
       ${item('pen', 's2', 'Як вводити відповідь', 'Число – так, як просить умова. Пробіли, $ і % не важать, кома й крапка однакові.')}
