@@ -418,7 +418,7 @@ function bountyAnswer(raw) {
   const b = st.bounty; if (st.phase !== 'bounty' || !b || b.done) return;
   const t = b.task; let ok = false, shown = '—';
   if (raw !== null && raw !== undefined) {
-    if (t.type === 'num') { const v = norm(raw); if (v === '' || isNaN(Number(v))) return; ok = Number(v) === t.ans; shown = String(raw); }
+    if (t.type === 'num') { const v = norm(raw); if (v === '' || isNaN(Number(v))) return; ok = numOk(v, t.ans); shown = String(raw); }
     else { if (!t.options[raw]) return; ok = t.options[raw].ok; shown = t.options[raw].text; }
   }
   const acc = st.players[b.k], s = st.streets[b.pos];
@@ -530,6 +530,13 @@ function openTask() {
   const inp = $('#answer'); if (inp) inp.focus();
 }
 
+// Числова відповідь зараховується з невеликим допуском: 1% або половина останнього знака відповіді.
+// Так 1 249 замість 1 250 (округлення частини хвиль) – теж правильно, а явно інше число – ні.
+function numOk(v, ans) {
+  const x = Number(v), a = Number(ans); if (!isFinite(x)) return false;
+  const dec = (String(ans).split('.')[1] || '').length;
+  return Math.abs(x - a) <= Math.max(Math.abs(a) * 0.01, 0.5 * Math.pow(10, -dec)) + 1e-9;
+}
 const norm = (v) => String(v).replace(/[\s $%]/g, '').replace(',', '.').replace(/[–—−]/g, '-');
 
 function sendAnswer(raw) {
@@ -540,7 +547,7 @@ function sendAnswer(raw) {
   else if (t.type === 'num') {
     const v = norm(raw);
     if (v === '' || isNaN(Number(v))) return;
-    ok = Number(v) === t.ans; shown = raw;
+    ok = numOk(v, t.ans); shown = raw;
   } else { if (!t.options[raw]) return; ok = t.options[raw].ok; shown = t.options[raw].text; }
   const timeout = raw === null;
   p.total++; p.qt++;
