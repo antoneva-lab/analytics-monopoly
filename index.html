@@ -265,6 +265,7 @@ small, .muted { color: var(--muted); } .hint { color: var(--muted); font-size: 1
 .verdict.caught { background: #FFF3F4; box-shadow: 0 0 0 1px rgba(214,40,57,.25); } .verdict.honest { background: #EFF8F3; }
 .lockn { display: inline-grid; place-items: center; min-width: 22px; height: 22px; margin-left: 6px; border-radius: 999px; background: rgba(255,255,255,.22); font-size: 13px; }
 .flash .verdict { margin: 0 0 12px; }
+.cashfloat { position: fixed; z-index: 3000; pointer-events: none; font-weight: 800; font-size: 20px; white-space: nowrap; text-shadow: 0 2px 8px rgba(255,255,255,.9); }
 .dbtns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; } .dbtns .btn { margin: 0; }
 .players { display: flex; flex-direction: column; gap: 4px; }
 .pl { display: grid; grid-template-columns: 16px 1fr auto; grid-template-rows: auto auto; column-gap: 12px; align-items: center; padding: 10px 12px; border-radius: 14px; transition: background .2s; }
@@ -5291,7 +5292,22 @@ const Fx = (() => {
       countUp(cash, p.cash - r.gain, p.cash, 500, USD);
     }
   }
-  return { result, confetti, countUp };
+  // Зміна грошей без екрана результату (перевірка відповіді): цифра вилітає над рахунком, рядок гравця блимає
+  function cash(items) {
+    for (const { k, v } of items) {
+      const el = document.getElementById('cash-' + k), p = st.players[k]; if (!el || !p) continue;
+      const row = el.closest('.pl'), good = v > 0, col = good ? '#2B8A3E' : '#D62839';
+      const b = el.getBoundingClientRect();
+      const f = document.createElement('div'); f.className = 'cashfloat'; f.textContent = (good ? '+' : '–') + USD(Math.abs(v)); f.style.color = col;
+      f.style.left = b.left + b.width / 2 - 10 + 'px'; f.style.top = b.top - 16 + 'px';
+      document.body.appendChild(f);
+      f.animate([{ transform: 'translate(-50%, 0) scale(.6)', opacity: 0 }, { offset: 0.15, transform: 'translate(-50%, -18px) scale(1.15)', opacity: 1 }, { offset: 0.75, transform: 'translate(-50%, -30px) scale(1)', opacity: 1 }, { transform: 'translate(-50%, -48px)', opacity: 0 }], { duration: 2200, easing: 'ease-out' }).finished.then(() => f.remove());
+      if (row) row.animate(good ? [{ background: 'rgba(43,138,62,.18)' }, { background: 'transparent' }] : [{ background: 'rgba(214,40,57,.2)', transform: 'translateX(0)' }, { transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'translateX(-3px)' }, { background: 'transparent', transform: 'translateX(0)' }], { duration: 900, easing: 'ease-out' });
+      el.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.25)', color: col }, { transform: 'scale(1)' }], { duration: 600, easing: 'ease-out' });
+      if (!reduceMotion()) countUp(el, p.cash - v, p.cash, 700, USD);
+    }
+  }
+  return { result, confetti, countUp, cash };
 })();
 
 
@@ -5358,7 +5374,6 @@ function netAllowed(idx, fn, hostSelf) {
   if (!st || idx < 0) return hostSelf && isHost() && netCurAbsent();
   const ch = st.cheat;
   if (fn === 'exposeOpen') return claimOpen() && idx !== st.lastClaim.by && !['over', 'expose'].includes(st.phase);
-  if (fn === 'endTurn' && claimLocked()) return false;
   if (fn === 'exposeAnswer') return st.phase === 'expose' && ch && ch.accuser === idx;
   if (fn === 'exposeClose') return st.phase === 'expose' && ch && (ch.accuser === idx || idx === st.cur || (hostSelf && netCurAbsent()));
   if (fn === 'exposeWho') return false;
@@ -5470,6 +5485,7 @@ function netOnDoc(snap) {
     if (s.blitz && s.blitz.deadline) s.blitz.deadline += Net.offset;
     if (s.lastClaim && s.lastClaim.t) { s.lastClaim.t += Net.offset; s.lastClaim.until += Net.offset; }
     if (s.flash && s.flash.until) s.flash.until += Net.offset;
+    if (s.cashFx && s.cashFx.at) s.cashFx.at += Net.offset;
     const prevPhase = st && st.phase, first = !st;
     st = s; Net.status = 'play';
     netAnimate(first);
@@ -5748,10 +5764,8 @@ function netWaitText() {
 }
 setInterval(netWatch, 1000);
 
-// Щосекунди: відлік на «Далі», зникання кнопки «Перевірити» й підсумку перевірки, коли їхній час минув
+// Щосекунди: зникання кнопки «Перевірити» й підсумку перевірки, коли їхній час минув
 function netClaimTick() {
-  const b = document.querySelector('button[data-lock]');
-  if (b) { if (claimLocked()) { const n = b.querySelector('.lockn'); if (n) n.textContent = Math.ceil((st.lastClaim.t + CLAIM_LOCK - Date.now()) / 1000); } else { b.disabled = false; b.removeAttribute('data-lock'); b.textContent = 'Далі'; } }
   if (!claimOpen()) document.querySelectorAll('.chk').forEach((x) => x.remove());
   if (st.flash && Date.now() >= st.flash.until) document.querySelectorAll('.flash').forEach((x) => x.remove());
 }
@@ -6134,30 +6148,32 @@ function challenge(idx) {
   const lc = st.lastClaim;
   if (!claimOpen() || idx === lc.by || !st.players[idx] || ['over', 'expose'].includes(st.phase)) return;
   const acc = st.players[idx], who = st.players[lc.by];
-  let v;
+  let v, fx;
   if (lc.cheat && st.cheat && !st.cheat.done) {
     const c = st.cheat;
     addCash(who, -((c.gain || REWARD.free) + (c.fine || REWARD.cheatFine)), `викрита чит-карта на «${c.topic}»`);
     if (st.streets[c.pos].owner === c.by) { st.streets[c.pos].owner = null; st.streets[c.pos].level = 0; }
     addCash(acc, REWARD.catcher, 'викрив чит-карту');
+    fx = [{ k: lc.by, v: -((c.gain || REWARD.free) + (c.fine || REWARD.cheatFine)) }, { k: idx, v: REWARD.catcher }];
     acc.caught = (acc.caught || 0) + 1; who.correct = Math.max(0, who.correct - 1); who.qc = Math.max(0, who.qc - 1);
     v = { ok: true, title: 'Чит-карту викрито', text: `«${lc.topic}»: показано ${lc.shown}, а правильно – ${lc.right}. Чит-карту гравця ${who.name} викрито (перевірка – ${acc.name}). ${who.name}: –${USD(c.gain)} і ${USD(c.fine)} штрафу, вулиця звільнилася. ${acc.name}: +${USD(REWARD.catcher)}.` };
     st.cheat = null;
   } else {
     addCash(acc, REWARD.falseAlarm, `хибна перевірка відповіді ${who.name}`);
+    fx = [{ k: idx, v: REWARD.falseAlarm }];
     v = { ok: false, title: 'Відповідь правильна', text: `«${lc.topic}»: відповідь гравця ${who.name} правильна. ${acc.name}: ${USD(REWARD.falseAlarm)} за хибну перевірку.` };
   }
   log(v.text);
   st.lastClaim = null;
   if (st.phase === 'result' && st.result) st.result.verdict = v;
   st.flash = { ...v, until: Date.now() + 12000 };
+  st.cashFx = { id: ((st.cashFx && st.cashFx.id) || 0) + 1, at: Date.now(), items: fx };
   save(); render();
 }
-// Онлайн: відповідь можна перевірити 30 с; автор не може натиснути «Далі» перші 10 с – щоб інші встигли прочитати
-let CLAIM_WIN = 30000, CLAIM_LOCK = 10000;
+// Онлайн: відповідь можна перевірити 30 с – навіть якщо автор уже натиснув «Далі»
+const CLAIM_WIN = 30000;
 const claimOpen = () => !!(st && st.online && st.lastClaim && st.lastClaim.until && Date.now() < st.lastClaim.until);
-const claimLocked = () => !!(st && st.online && st.lastClaim && st.lastClaim.by === st.cur && st.phase === 'result' && Date.now() < st.lastClaim.t + CLAIM_LOCK);
-const nextBtn = () => claimLocked() ? `<button class="btn primary" disabled data-lock="1" onclick="act('endTurn')">Далі <span class="lockn">${Math.ceil((st.lastClaim.t + CLAIM_LOCK - Date.now()) / 1000)}</span></button>` : `<button class="btn primary" onclick="act('endTurn')">Далі</button>`;
+const nextBtn = () => `<button class="btn primary" onclick="act('endTurn')">Далі</button>`;
 // Рядок «Відповідь гравця … · Перевірити» для всіх фаз, крім екрана результату (там своя картка)
 function lastAnsHTML() {
   if (!claimOpen() || st.phase === 'result' || st.phase === 'over') return '';
@@ -6371,6 +6387,7 @@ const dieHTML = (v) => `<div class="die">${PIPS[v].map(([x, y]) => `<i style="le
 let lastView = '';
 // Поки палець чи кнопка миші натиснуті, не перебудовуємо екран: інакше кнопка під ними
 // зникає між натисканням і відпусканням, і клік губиться (доводилось тиснути двічі).
+let lastCashFx = 0;
 let ptrDown = false, renderLater = false, ptrT = 0;
 const flushRender = () => { ptrDown = false; clearTimeout(ptrT); if (renderLater) { renderLater = false; setTimeout(render, 0); } };
 document.addEventListener('pointerdown', () => { ptrDown = true; clearTimeout(ptrT); ptrT = setTimeout(flushRender, 700); }, true);
@@ -6409,6 +6426,7 @@ function render() {
   if (stage && !(window.D3 && D3.Dice3D.attach(stage))) stage.innerHTML = `<div class="dice">${st.dice.map(dieHTML).join('')}</div>`;
   const board = $('.board');
   if (board) Tokens.attach(board);
+  if (st.cashFx && st.cashFx.id !== lastCashFx) { const f = st.cashFx; lastCashFx = f.id; if (Date.now() - f.at < 6000) requestAnimationFrame(() => Fx.cash(f.items)); }
   if (st.phase === 'result' && !st.result.fxDone) { st.result.fxDone = true; const k = st.cur, r = st.result; requestAnimationFrame(() => Fx.result(r, k)); }
 }
 

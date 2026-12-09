@@ -376,30 +376,32 @@ function challenge(idx) {
   const lc = st.lastClaim;
   if (!claimOpen() || idx === lc.by || !st.players[idx] || ['over', 'expose'].includes(st.phase)) return;
   const acc = st.players[idx], who = st.players[lc.by];
-  let v;
+  let v, fx;
   if (lc.cheat && st.cheat && !st.cheat.done) {
     const c = st.cheat;
     addCash(who, -((c.gain || REWARD.free) + (c.fine || REWARD.cheatFine)), `викрита чит-карта на «${c.topic}»`);
     if (st.streets[c.pos].owner === c.by) { st.streets[c.pos].owner = null; st.streets[c.pos].level = 0; }
     addCash(acc, REWARD.catcher, 'викрив чит-карту');
+    fx = [{ k: lc.by, v: -((c.gain || REWARD.free) + (c.fine || REWARD.cheatFine)) }, { k: idx, v: REWARD.catcher }];
     acc.caught = (acc.caught || 0) + 1; who.correct = Math.max(0, who.correct - 1); who.qc = Math.max(0, who.qc - 1);
     v = { ok: true, title: 'Чит-карту викрито', text: `«${lc.topic}»: показано ${lc.shown}, а правильно – ${lc.right}. Чит-карту гравця ${who.name} викрито (перевірка – ${acc.name}). ${who.name}: –${USD(c.gain)} і ${USD(c.fine)} штрафу, вулиця звільнилася. ${acc.name}: +${USD(REWARD.catcher)}.` };
     st.cheat = null;
   } else {
     addCash(acc, REWARD.falseAlarm, `хибна перевірка відповіді ${who.name}`);
+    fx = [{ k: idx, v: REWARD.falseAlarm }];
     v = { ok: false, title: 'Відповідь правильна', text: `«${lc.topic}»: відповідь гравця ${who.name} правильна. ${acc.name}: ${USD(REWARD.falseAlarm)} за хибну перевірку.` };
   }
   log(v.text);
   st.lastClaim = null;
   if (st.phase === 'result' && st.result) st.result.verdict = v;
   st.flash = { ...v, until: Date.now() + 12000 };
+  st.cashFx = { id: ((st.cashFx && st.cashFx.id) || 0) + 1, at: Date.now(), items: fx };
   save(); render();
 }
-// Онлайн: відповідь можна перевірити 30 с; автор не може натиснути «Далі» перші 10 с – щоб інші встигли прочитати
-let CLAIM_WIN = 30000, CLAIM_LOCK = 10000;
+// Онлайн: відповідь можна перевірити 30 с – навіть якщо автор уже натиснув «Далі»
+const CLAIM_WIN = 30000;
 const claimOpen = () => !!(st && st.online && st.lastClaim && st.lastClaim.until && Date.now() < st.lastClaim.until);
-const claimLocked = () => !!(st && st.online && st.lastClaim && st.lastClaim.by === st.cur && st.phase === 'result' && Date.now() < st.lastClaim.t + CLAIM_LOCK);
-const nextBtn = () => claimLocked() ? `<button class="btn primary" disabled data-lock="1" onclick="act('endTurn')">Далі <span class="lockn">${Math.ceil((st.lastClaim.t + CLAIM_LOCK - Date.now()) / 1000)}</span></button>` : `<button class="btn primary" onclick="act('endTurn')">Далі</button>`;
+const nextBtn = () => `<button class="btn primary" onclick="act('endTurn')">Далі</button>`;
 // Рядок «Відповідь гравця … · Перевірити» для всіх фаз, крім екрана результату (там своя картка)
 function lastAnsHTML() {
   if (!claimOpen() || st.phase === 'result' || st.phase === 'over') return '';
@@ -613,6 +615,7 @@ const dieHTML = (v) => `<div class="die">${PIPS[v].map(([x, y]) => `<i style="le
 let lastView = '';
 // Поки палець чи кнопка миші натиснуті, не перебудовуємо екран: інакше кнопка під ними
 // зникає між натисканням і відпусканням, і клік губиться (доводилось тиснути двічі).
+let lastCashFx = 0;
 let ptrDown = false, renderLater = false, ptrT = 0;
 const flushRender = () => { ptrDown = false; clearTimeout(ptrT); if (renderLater) { renderLater = false; setTimeout(render, 0); } };
 document.addEventListener('pointerdown', () => { ptrDown = true; clearTimeout(ptrT); ptrT = setTimeout(flushRender, 700); }, true);
@@ -651,6 +654,7 @@ function render() {
   if (stage && !(window.D3 && D3.Dice3D.attach(stage))) stage.innerHTML = `<div class="dice">${st.dice.map(dieHTML).join('')}</div>`;
   const board = $('.board');
   if (board) Tokens.attach(board);
+  if (st.cashFx && st.cashFx.id !== lastCashFx) { const f = st.cashFx; lastCashFx = f.id; if (Date.now() - f.at < 6000) requestAnimationFrame(() => Fx.cash(f.items)); }
   if (st.phase === 'result' && !st.result.fxDone) { st.result.fxDone = true; const k = st.cur, r = st.result; requestAnimationFrame(() => Fx.result(r, k)); }
 }
 

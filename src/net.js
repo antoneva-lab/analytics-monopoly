@@ -62,7 +62,6 @@ function netAllowed(idx, fn, hostSelf) {
   if (!st || idx < 0) return hostSelf && isHost() && netCurAbsent();
   const ch = st.cheat;
   if (fn === 'exposeOpen') return claimOpen() && idx !== st.lastClaim.by && !['over', 'expose'].includes(st.phase);
-  if (fn === 'endTurn' && claimLocked()) return false;
   if (fn === 'exposeAnswer') return st.phase === 'expose' && ch && ch.accuser === idx;
   if (fn === 'exposeClose') return st.phase === 'expose' && ch && (ch.accuser === idx || idx === st.cur || (hostSelf && netCurAbsent()));
   if (fn === 'exposeWho') return false;
@@ -174,6 +173,7 @@ function netOnDoc(snap) {
     if (s.blitz && s.blitz.deadline) s.blitz.deadline += Net.offset;
     if (s.lastClaim && s.lastClaim.t) { s.lastClaim.t += Net.offset; s.lastClaim.until += Net.offset; }
     if (s.flash && s.flash.until) s.flash.until += Net.offset;
+    if (s.cashFx && s.cashFx.at) s.cashFx.at += Net.offset;
     const prevPhase = st && st.phase, first = !st;
     st = s; Net.status = 'play';
     netAnimate(first);
@@ -452,10 +452,8 @@ function netWaitText() {
 }
 setInterval(netWatch, 1000);
 
-// Щосекунди: відлік на «Далі», зникання кнопки «Перевірити» й підсумку перевірки, коли їхній час минув
+// Щосекунди: зникання кнопки «Перевірити» й підсумку перевірки, коли їхній час минув
 function netClaimTick() {
-  const b = document.querySelector('button[data-lock]');
-  if (b) { if (claimLocked()) { const n = b.querySelector('.lockn'); if (n) n.textContent = Math.ceil((st.lastClaim.t + CLAIM_LOCK - Date.now()) / 1000); } else { b.disabled = false; b.removeAttribute('data-lock'); b.textContent = 'Далі'; } }
   if (!claimOpen()) document.querySelectorAll('.chk').forEach((x) => x.remove());
   if (st.flash && Date.now() >= st.flash.until) document.querySelectorAll('.flash').forEach((x) => x.remove());
 }

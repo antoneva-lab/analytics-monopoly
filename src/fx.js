@@ -398,5 +398,20 @@ const Fx = (() => {
       countUp(cash, p.cash - r.gain, p.cash, 500, USD);
     }
   }
-  return { result, confetti, countUp };
+  // Зміна грошей без екрана результату (перевірка відповіді): цифра вилітає над рахунком, рядок гравця блимає
+  function cash(items) {
+    for (const { k, v } of items) {
+      const el = document.getElementById('cash-' + k), p = st.players[k]; if (!el || !p) continue;
+      const row = el.closest('.pl'), good = v > 0, col = good ? '#2B8A3E' : '#D62839';
+      const b = el.getBoundingClientRect();
+      const f = document.createElement('div'); f.className = 'cashfloat'; f.textContent = (good ? '+' : '–') + USD(Math.abs(v)); f.style.color = col;
+      f.style.left = b.left + b.width / 2 - 10 + 'px'; f.style.top = b.top - 16 + 'px';
+      document.body.appendChild(f);
+      f.animate([{ transform: 'translate(-50%, 0) scale(.6)', opacity: 0 }, { offset: 0.15, transform: 'translate(-50%, -18px) scale(1.15)', opacity: 1 }, { offset: 0.75, transform: 'translate(-50%, -30px) scale(1)', opacity: 1 }, { transform: 'translate(-50%, -48px)', opacity: 0 }], { duration: 2200, easing: 'ease-out' }).finished.then(() => f.remove());
+      if (row) row.animate(good ? [{ background: 'rgba(43,138,62,.18)' }, { background: 'transparent' }] : [{ background: 'rgba(214,40,57,.2)', transform: 'translateX(0)' }, { transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'translateX(-3px)' }, { background: 'transparent', transform: 'translateX(0)' }], { duration: 900, easing: 'ease-out' });
+      el.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.25)', color: col }, { transform: 'scale(1)' }], { duration: 600, easing: 'ease-out' });
+      if (!reduceMotion()) countUp(el, p.cash - v, p.cash, 700, USD);
+    }
+  }
+  return { result, confetti, countUp, cash };
 })();
