@@ -353,15 +353,26 @@ function netQuit() {
   const host = Net.role === 'host';
   const d = document.createElement('div');
   d.className = 'overlay';
-  d.innerHTML = `<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="qt"><h2 id="qt">${host ? 'Завершити гру для всіх?' : 'Вийти з онлайн-гри?'}</h2><p class="muted">${host ? '«Завершити» – гра закінчиться для всіх. «Вийти, гра триває» – ведучим стане інший гравець, а ти зможеш повернутися за кодом.' : 'Повернутися можна з меню за тим самим кодом, поки ведучий не закрив кімнату.'}</p><div class="dbtns"><button class="btn" id="qno">Лишитися</button>${host ? '<button class="btn" id="qleave">Вийти, гра триває</button>' : ''}<button class="btn primary" id="qyes">${host ? 'Завершити' : 'Вийти'}</button></div></div>`;
+  const opt = (id, icon, cls, t, sub) => `<button class="qopt ${cls}" id="${id}"><span class="qic">${icon}</span><span class="qtx"><b>${t}</b><small>${sub}</small></span><svg class="qarr" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>`;
+  const icLeave = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5"/><path d="M5 12h11"/></svg>';
+  const icEnd = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg>';
+  const code = Net.code ? Net.code.toUpperCase() : '';
+  d.innerHTML = `<div class="dialog qdialog" role="dialog" aria-modal="true" aria-labelledby="qt">
+    <h2 id="qt">${host ? 'Вийти з гри?' : 'Вийти з онлайн-гри?'}</h2>
+    <p class="muted">${host ? 'Ти ведучий цієї кімнати.' : `Повернутися можна з меню за кодом <b>${code}</b>, поки гра триває.`}</p>
+    <div class="qopts">
+      ${host ? opt('qleave', icLeave, '', 'Вийти, гра триває', `Ведучим стане інший гравець. Повернутися можна за кодом <b>${code}</b>.`) : ''}
+      ${host ? opt('qyes', icEnd, 'danger', 'Завершити для всіх', 'Гра закінчиться в усіх гравців, кімната закриється.') : opt('qyes', icLeave, 'danger', 'Вийти', 'Твої ходи пропускатимуться, поки не повернешся.')}
+    </div>
+    <button class="btn qstay" id="qno">Лишитися в грі</button></div>`;
   const close = () => d.remove();
   d.onclick = (e) => { if (e.target === d) close(); };
   document.body.appendChild(d);
   d.querySelector('#qno').onclick = close;
-  d.querySelector('#qyes').onclick = () => { close(); if (host) netEnd(); else { const c = Net.code; netLeave().then(() => { netLS.set(NET_KEY, { code: c, role: 'client' }); render(); }); } };
   const ql = d.querySelector('#qleave');
   if (ql) ql.onclick = () => { close(); const c = Net.code; netLS.del(NET_GAME); netLeave().then(() => { netLS.set(NET_KEY, { code: c, role: 'client' }); render(); }); };
-  d.querySelector('#qyes').focus();
+  d.querySelector('#qyes').onclick = () => { close(); if (host) netEnd(); else { const c = Net.code; netLeave().then(() => { netLS.set(NET_KEY, { code: c, role: 'client' }); render(); }); } };
+  d.querySelector('#qno').focus();
 }
 
 // ───────── Гравець або ведучий не на зв'язку ─────────
