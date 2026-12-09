@@ -29,7 +29,7 @@ const ACT = {
 const ACT_PHASES = {
   roll: ['roll'], openTask: ['street'], invest: ['street'], sendAnswer: ['task'], playCheat: ['street', 'task'],
   takeDividend: ['own'], upgradeStreet: ['own'], endTurn: ['result', 'cheat'], next: ['msg'], nextEvent: ['quarter', 'blitz'],
-  afterTrap: ['trap'], chooseStreet: ['choose'], payTax: ['tax'], exposeOpen: ['roll', 'result'], exposeWho: ['expose'],
+  afterTrap: ['trap'], chooseStreet: ['choose'], payTax: ['tax'], exposeWho: ['expose'],
   exposeAnswer: ['expose'], exposeClose: ['expose'], blitzWho: ['blitz'], blitzAnswer: ['blitz'],
 };
 function actOnce(fn, run) {
@@ -61,7 +61,8 @@ function netPresentUids() {
 function netAllowed(idx, fn, hostSelf) {
   if (!st || idx < 0) return hostSelf && isHost() && netCurAbsent();
   const ch = st.cheat;
-  if (fn === 'exposeOpen') return ['roll', 'result'].includes(st.phase) && !!st.lastClaim && idx !== st.lastClaim.by;
+  if (fn === 'exposeOpen') return claimOpen() && idx !== st.lastClaim.by && !['over', 'expose'].includes(st.phase);
+  if (fn === 'endTurn' && claimLocked()) return false;
   if (fn === 'exposeAnswer') return st.phase === 'expose' && ch && ch.accuser === idx;
   if (fn === 'exposeClose') return st.phase === 'expose' && ch && (ch.accuser === idx || idx === st.cur || (hostSelf && netCurAbsent()));
   if (fn === 'exposeWho') return false;
@@ -171,6 +172,8 @@ function netOnDoc(snap) {
     Net.offset = Date.now() - (d.hostNow || Date.now());
     if (s.task && s.task.deadline) s.task.deadline += Net.offset;
     if (s.blitz && s.blitz.deadline) s.blitz.deadline += Net.offset;
+    if (s.lastClaim && s.lastClaim.t) { s.lastClaim.t += Net.offset; s.lastClaim.until += Net.offset; }
+    if (s.flash && s.flash.until) s.flash.until += Net.offset;
     const prevPhase = st && st.phase, first = !st;
     st = s; Net.status = 'play';
     netAnimate(first);
@@ -322,7 +325,7 @@ function netAfterRender() {
   const can = netCanInteract();
   a.classList.toggle('watching', !can);
   const me = netMe();
-  a.querySelectorAll('.suspect, .chk').forEach((x) => x.classList.toggle('live', !!(st.lastClaim && me >= 0 && me !== st.lastClaim.by)));
+  a.querySelectorAll('.suspect, .chk').forEach((x) => x.classList.toggle('live', !!(claimOpen() && me >= 0 && me !== st.lastClaim.by)));
   if (st.phase === 'expose') a.querySelectorAll('.chips.who').forEach((x) => x.remove());
   if (!can && st.phase !== 'over') {
     const cur = st.phase === 'expose' && st.cheat && st.cheat.accuser != null ? st.players[st.cheat.accuser] : st.players[st.cur];
@@ -392,7 +395,7 @@ function netAutoAct() {
   netLastAuto = Date.now();
   if (ph === 'roll') {
     log(`${p.name} не на зв'язку – хід пропущено.`);
-    st.pendingExtra = false; st.lastClaim = st.lastClaim && st.lastClaim.by === st.cur ? st.lastClaim : null;
+    st.pendingExtra = false;
     return endTurn();
   }
   const run = { street: 'endTurn', own: 'takeDividend', task: 'sendAnswer', result: 'endTurn', cheat: 'endTurn', msg: 'next', trap: 'afterTrap', tax: 'payTax', choose: 'chooseStreet', quarter: 'nextEvent', blitz: 'nextEvent' }[ph];
@@ -433,7 +436,7 @@ function netWatch() {
   } else if (isHost() && st.players[st.cur] && st.phase !== 'over') {
     if (netAbsentFor(st.players[st.cur].uid) >= NET_SKIP_S) netAutoAct();
   }
-  if (st && st.online) { netBanner(); netWaitText(); }
+  if (st && st.online) { netBanner(); netWaitText(); netClaimTick(); }
 }
 // Текст «Зараз ходить …» з поясненням, що гравця немає
 function netWaitText() {
@@ -448,3 +451,11 @@ function netWaitText() {
   w.dataset.t = t; w.innerHTML = t; const b = w.querySelector('b'); if (b) b.textContent = cur.name;
 }
 setInterval(netWatch, 1000);
+
+// Щосекунди: відлік на «Далі», зникання кнопки «Перевірити» й підсумку перевірки, коли їхній час минув
+function netClaimTick() {
+  const b = document.querySelector('button[data-lock]');
+  if (b) { if (claimLocked()) { const n = b.querySelector('.lockn'); if (n) n.textContent = Math.ceil((st.lastClaim.t + CLAIM_LOCK - Date.now()) / 1000); } else { b.disabled = false; b.removeAttribute('data-lock'); b.textContent = 'Далі'; } }
+  if (!claimOpen()) document.querySelectorAll('.chk').forEach((x) => x.remove());
+  if (st.flash && Date.now() >= st.flash.until) document.querySelectorAll('.flash').forEach((x) => x.remove());
+}

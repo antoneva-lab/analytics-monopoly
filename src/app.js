@@ -190,7 +190,7 @@ function roll() {
 function afterRoll(d1, d2) {
   const p = P(), dbl = d1 === d2;
   if (st.cheat && st.cheat.by !== st.cur) { if (!st.online) log(`Звіт гравця ${st.players[st.cheat.by].name} пройшов непоміченим.`); st.cheat = null; }
-  if (st.lastClaim && st.lastClaim.by !== st.cur) st.lastClaim = null;
+  if (!st.online && st.lastClaim && st.lastClaim.by !== st.cur) st.lastClaim = null;
   st.dice = [d1, d2]; st.lastRoll = [d1, d2];
   st.phase = 'roll';
   st.doubles = dbl ? st.doubles + 1 : 0;
@@ -354,7 +354,7 @@ function playCheatOnline() {
   const right = t.type === 'num' ? N(t.ans) : t.options.find((o) => o.ok).text;
   const fake = fakeAnswer(t);
   st.cheat = { by: st.cur, k, pos: p.pos, topic: s.topic, options, accuser: null, done: null, gain, fine: inv ? REWARD.cheatFine * 2 : REWARD.cheatFine };
-  st.lastClaim = { by: st.cur, pos: p.pos, topic: s.topic, cheat: true, shown: fake, right };
+  st.lastClaim = { by: st.cur, pos: p.pos, topic: s.topic, cheat: true, shown: fake, right, t: Date.now(), until: Date.now() + CLAIM_WIN }; st.flash = null;
   st.result = { ok: true, timeout: false, gain, shown: right, halved: st.halved, claim: p.pos, royalty: null, mono, cheat: true };
   st.phase = 'result'; save(); render();
 }
@@ -374,7 +374,7 @@ function fakeAnswer(t) {
 // Онлайн: будь-хто, крім автора, може перевірити останню відповідь – поки результат на екрані або до наступного кидка
 function challenge(idx) {
   const lc = st.lastClaim;
-  if (!['roll', 'result'].includes(st.phase) || !lc || idx === lc.by || !st.players[idx]) return;
+  if (!claimOpen() || idx === lc.by || !st.players[idx] || ['over', 'expose'].includes(st.phase)) return;
   const acc = st.players[idx], who = st.players[lc.by];
   let v;
   if (lc.cheat && st.cheat && !st.cheat.done) {
@@ -391,10 +391,22 @@ function challenge(idx) {
   }
   log(v.text);
   st.lastClaim = null;
-  if (st.phase === 'result') st.result.verdict = v;
-  else st.msg = { icon: 'cheat', title: v.title, text: v.text };
+  if (st.phase === 'result' && st.result) st.result.verdict = v;
+  st.flash = { ...v, until: Date.now() + 12000 };
   save(); render();
 }
+// Онлайн: відповідь можна перевірити 30 с; автор не може натиснути «Далі» перші 10 с – щоб інші встигли прочитати
+let CLAIM_WIN = 30000, CLAIM_LOCK = 10000;
+const claimOpen = () => !!(st && st.online && st.lastClaim && st.lastClaim.until && Date.now() < st.lastClaim.until);
+const claimLocked = () => !!(st && st.online && st.lastClaim && st.lastClaim.by === st.cur && st.phase === 'result' && Date.now() < st.lastClaim.t + CLAIM_LOCK);
+const nextBtn = () => claimLocked() ? `<button class="btn primary" disabled data-lock="1" onclick="act('endTurn')">Далі <span class="lockn">${Math.ceil((st.lastClaim.t + CLAIM_LOCK - Date.now()) / 1000)}</span></button>` : `<button class="btn primary" onclick="act('endTurn')">Далі</button>`;
+// Рядок «Відповідь гравця … · Перевірити» для всіх фаз, крім екрана результату (там своя картка)
+function lastAnsHTML() {
+  if (!claimOpen() || st.phase === 'result' || st.phase === 'over') return '';
+  const me = netMe(), lc = st.lastClaim; if (me < 0 || me === lc.by) return '';
+  return `<div class="lastans chk"><span>Відповідь гравця ${esc(st.players[lc.by].name)} на «${esc(lc.topic)}»: <b>${esc(lc.shown || '')}</b></span>${checkBtn()}</div>`;
+}
+const flashHTML = () => st && st.online && st.flash && Date.now() < st.flash.until && !(st.phase === 'result' && st.result && st.result.verdict) ? `<div class="flash">${verdictHTML(st.flash)}</div>` : '';
 const verdictHTML = (v) => `<div class="note verdict ${v.ok ? 'caught' : 'honest'}"><b>${esc(v.title)}</b> ${esc(v.text)}</div>`;
 const checkBtn = () => `<button class="chkbtn" onclick="act('exposeOpen')"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>Перевірити</button>`;
 function exposeOpen() { if (!st.cheat || st.phase !== 'roll') return; st.back = 'roll'; st.phase = 'expose'; st.cheat.accuser = null; save(); render(); }
@@ -490,7 +502,7 @@ function sendAnswer(raw) {
     addCash(p, gain, `правильна відповідь на «${s.topic}»${st.invest ? ' зі ставкою' : ''}`);
     if (st.mode === 'free') {
       s.owner = st.cur;
-      st.lastClaim = { by: st.cur, pos: p.pos, topic: s.topic, cheat: false, shown: t.type === 'num' ? N(t.ans) : t.options.find((o) => o.ok).text };
+      st.lastClaim = { by: st.cur, pos: p.pos, topic: s.topic, cheat: false, shown: t.type === 'num' ? N(t.ans) : t.options.find((o) => o.ok).text, t: Date.now(), until: Date.now() + CLAIM_WIN }; st.flash = null;
       const slotOwned = SLOTS[s.slot].every((pos) => st.streets[pos].owner === st.cur);
       if (slotOwned && !p.monos.includes(s.d)) { p.monos.push(s.d); addCash(p, REWARD.monopoly, `монополія на домен «${DOMAINS[s.d].name}»`); }
     }
@@ -621,7 +633,7 @@ function render() {
           <div class="head-actions"><button class="menubtn" onclick="quit()" aria-label="Вийти в меню"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>Меню</button><button class="link" onclick="toggleSound()" aria-label="${soundOn() ? 'Вимкнути звук' : 'Увімкнути звук'}"><svg class="sndic" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/>${soundOn() ? '<path d="M15.5 9a4 4 0 0 1 0 6"/><path d="M18.5 6.5a7.5 7.5 0 0 1 0 11"/>' : '<path d="M16 9.5l5 5"/><path d="M21 9.5l-5 5"/>'}</svg><span class="sndt">${soundOn() ? 'Звук увімк.' : 'Звук вимк.'}</span></button><button class="link" onclick="openRules()">Правила</button></div>
         </div>
         ${renderPlayers()}
-        <div class="action">${renderAction()}</div>
+        <div class="action">${flashHTML()}${st.online ? lastAnsHTML() : ''}${renderAction()}</div>
         <details class="log"><summary>Журнал</summary>${st.log.map((l) => `<div>${esc(l)}</div>`).join('')}</details>
       </aside>
     </div>`;
@@ -779,7 +791,7 @@ function renderAction() {
     case 'roll':
     case 'rolling':
     case 'moving':
-      return `${noteHTML(st.msg)}${st.online ? (st.lastClaim && st.phase === 'roll' && st.lastClaim.by !== netMe() && netMe() >= 0 ? `<div class="lastans chk"><span>Відповідь гравця ${esc(st.players[st.lastClaim.by].name)} на «${esc(st.lastClaim.topic)}»: <b>${esc(st.lastClaim.shown || '')}</b></span>${checkBtn()}</div>` : '') : st.cheat && st.phase === 'roll' && st.cheat.by !== st.cur ? `<div class="suspect">${badge('cheat', 'red')}<div><b>Підозрілий звіт від ${esc(st.players[st.cheat.by].name)}</b><p>«${esc(CHEATS[st.cheat.k].r)}»</p><button class="btn" onclick="act('exposeOpen')">Викрити</button></div></div>` : ''}
+      return `${noteHTML(st.msg)}${st.online ? '' : st.cheat && st.phase === 'roll' && st.cheat.by !== st.cur ? `<div class="suspect">${badge('cheat', 'red')}<div><b>Підозрілий звіт від ${esc(st.players[st.cheat.by].name)}</b><p>«${esc(CHEATS[st.cheat.k].r)}»</p><button class="btn" onclick="act('exposeOpen')">Викрити</button></div></div>` : ''}
         <p class="muted yourturn">${esc(p.name)}, твій хід.</p>
         <button class="btn primary accent" ${st.phase !== 'roll' ? 'disabled' : ''} onclick="act('roll')">${st.phase === 'rolling' ? 'Кубики котяться…' : 'Кинути кубики'}</button>
         <p class="hint kbd">Пробіл або Enter – кинути</p>`;
@@ -852,10 +864,10 @@ function renderAction() {
       if (r.cheat && netMe() === st.cur) {
         const lc = st.lastClaim;
         return `<div class="msghead">${badge('cheat', 'red', 'big')}<h2>Чит-карту зіграно</h2></div>
-        ${r.verdict ? verdictHTML(r.verdict) : `<p>Для інших вулиця твоя, +${USD(r.gain)}. Але їм показано <b>неправильну</b> відповідь – хто помітить, може перевірити до наступного кидка.</p>
+        ${r.verdict ? verdictHTML(r.verdict) : `<p>Для інших вулиця твоя, +${USD(r.gain)}. Але їм показано <b>неправильну</b> відповідь – хто помітить, може перевірити протягом 30 секунд.</p>
         <div class="ans wrong"><i>✕</i><div><span>Бачать інші</span><b>${esc(lc ? lc.shown : '')}</b></div></div>
         <div class="ans good"><i>✓</i><div><span>Правильна відповідь</span><b>${esc(right)}</b></div></div>`}
-        <button class="btn primary" onclick="act('endTurn')">Далі</button>`;
+        ${nextBtn()}`;
       }
       if (st.online && r.ok && r.claim != null && netMe() !== st.cur) {
         const who = st.players[st.cur];
@@ -868,8 +880,8 @@ function renderAction() {
           ${r.royalty ? `<p class="muted">${esc(r.royalty.name)} отримує роялті +${USD(r.royalty.v)}.</p>` : ''}
           ${r.mono ? `<div class="note"><b>Монополія!</b> Усі вулиці домену – гравця ${esc(who.name)}: +${USD(REWARD.monopoly)}.</div>` : ''}
           <div class="recap"><span>Задача · ${esc(st.streets[r.claim].topic)}</span><p class="q">${esc(t.q)}</p>${vizHTML(t.viz)}</div>
-          ${r.verdict ? verdictHTML(r.verdict) : st.lastClaim ? `<div class="ans good chk"><i>✓</i><div><span>Відповідь гравця ${esc(who.name)}</span><b>${esc(st.lastClaim.shown)}</b><p class="chkhint">Здається, що неправильно? ${checkBtn()}<small>Якщо відповідь правильна – ти платиш ${USD(-REWARD.falseAlarm)}.</small></p></div></div>` : ''}
-          <button class="btn primary" onclick="act('endTurn')">Далі</button>`;
+          ${r.verdict ? verdictHTML(r.verdict) : claimOpen() ? `<div class="ans good chk"><i>✓</i><div><span>Відповідь гравця ${esc(who.name)}</span><b>${esc(st.lastClaim.shown)}</b><p class="chkhint">Здається, що неправильно? ${checkBtn()}<small>Якщо відповідь правильна – ти платиш ${USD(-REWARD.falseAlarm)}.</small></p></div></div>` : ''}
+          ${nextBtn()}`;
       }
       const recap = `<div class="recap"><span>Задача · ${esc(st.streets[p.pos].topic)}</span><p class="q">${esc(t.q)}</p>${vizHTML(t.viz)}</div>`;
       const sol = t.sol ? `<div class="solviz"><h4>Правильний графік</h4>${vizHTML(t.sol)}</div>` : '';
@@ -890,7 +902,7 @@ function renderAction() {
         <div class="solve"><h4>Розв'язання</h4>${steps}</div>
         ${sol}
         <h4>Що це означає на практиці</h4><p>${esc(t.impact)}</p>
-        <button class="btn primary" onclick="act('endTurn')">Далі</button>`;
+        ${nextBtn()}`;
     }
     case 'trap': {
       const c = st.trap;
