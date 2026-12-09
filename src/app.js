@@ -33,13 +33,13 @@ const REWARD = { free: 10000, freeInv: 15000, ch: 5000, chInv: 7500, lose: -5000
 
 // Чит-карти: звіт із прихованою поганою практикою. Інші гравці можуть його викрити до наступного кидка.
 const CHEATS = [
-  { n: 'Множинні порівняння (p-hacking)', r: 'Перебрав 20 метрик A/B-тесту – одна значуща, p = 0,04. Нова кнопка підвищує час у застосунку!', why: 'Серед 20 метрик одна «значуща» випадково майже гарантовано. Головну метрику обирають до тесту або роблять поправку на множинні порівняння.' },
-  { n: 'Підглядання в тест', r: 'Тест зупинили на 3-й день, щойно p-value впало нижче 0,05. Варіант Б переміг.', why: 'Якщо щодня перевіряти й зупиняти на першому p < 0,05, хибних «перемог» стає в рази більше. Тривалість тесту фіксують заздалегідь.' },
-  { n: 'Вибіркові дані (cherry-picking)', r: 'Конверсія виросла на 30% – ось тиждень після запуску. Інші тижні не показую, вони «нетипові».', why: 'Обрано лише зручний відрізок. Чесне порівняння – на всьому періоді або на кількох тижнях до й після.' },
-  { n: 'Помилка вцілілого', r: 'Ті, хто дожив до 12-го місяця підписки, приносять $90. Отже, LTV кожного нового користувача – $90.', why: 'Рахують лише тих, хто не відвалився. LTV нового користувача рахують на всій когорті, разом із тими, хто пішов.' },
-  { n: 'Зміна метрики після тесту', r: 'Основна метрика не зрушила, тож головною зробив кліки по банеру – там +12%. Тест успішний.', why: 'Метрику обирають до тесту. Підміна після результату – це підгонка висновку під дані.' },
-  { n: 'Середнє, яке тягне викид', r: 'Середній чек цього місяця виріс удвічі. (Один корпоративний клієнт заплатив $50 000.)', why: 'Один викид тягне середнє. Для чеків дивляться медіану або рахують без аномальних транзакцій.' },
-  { n: 'Кореляція замість причинності', r: 'Хто ввімкнув пуші, утримується вдвічі краще. Значить, пуші вдвічі підвищують утримання.', why: 'Пуші вмикають і так більш залучені. Причинність перевіряють A/B-тестом або holdout-групою.' },
+  { n: 'Множинні порівняння (p-hacking)', r: 'Перебрав 20 метрик A/B-тесту – одна значуща, p = 0,04. Нова кнопка підвищує час у застосунку!', why: 'Серед 20 метрик одна «значуща» випадково майже гарантовано. Головну метрику обирають до тесту або роблять поправку на множинні порівняння.', c: 'Перед тестом обрали одну головну метрику – час у застосунку. За 2 тижні +6%, p = 0,01.' },
+  { n: 'Підглядання в тест', r: 'Тест зупинили на 3-й день, щойно p-value впало нижче 0,05. Варіант Б переміг.', why: 'Якщо щодня перевіряти й зупиняти на першому p < 0,05, хибних «перемог» стає в рази більше. Тривалість тесту фіксують заздалегідь.', c: 'Тест ішов заплановані 14 днів, рішення ухвалили лише в кінці. Варіант Б кращий, p = 0,02.' },
+  { n: 'Вибіркові дані (cherry-picking)', r: 'Конверсія виросла на 30% – ось тиждень після запуску. Інші тижні не показую, вони «нетипові».', why: 'Обрано лише зручний відрізок. Чесне порівняння – на всьому періоді або на кількох тижнях до й після.', c: 'Конверсія виросла на 8% – порівняв 4 тижні до запуску і 4 тижні після.' },
+  { n: 'Помилка вцілілого', r: 'Ті, хто дожив до 12-го місяця підписки, приносять $90. Отже, LTV кожного нового користувача – $90.', why: 'Рахують лише тих, хто не відвалився. LTV нового користувача рахують на всій когорті, разом із тими, хто пішов.', c: 'LTV порахував на всій березневій когорті, разом із тими, хто відписався: $34 на користувача.' },
+  { n: 'Зміна метрики після тесту', r: 'Основна метрика не зрушила, тож головною зробив кліки по банеру – там +12%. Тест успішний.', why: 'Метрику обирають до тесту. Підміна після результату – це підгонка висновку під дані.', c: 'Головну метрику – конверсію в оплату – зафіксували до тесту. Вона зросла на 5%, p = 0,03.' },
+  { n: 'Середнє, яке тягне викид', r: 'Середній чек цього місяця виріс удвічі. (Один корпоративний клієнт заплатив $50 000.)', why: 'Один викид тягне середнє. Для чеків дивляться медіану або рахують без аномальних транзакцій.', c: 'Медіанний чек цього місяця – $42, торік – $38. Аномальні транзакції не враховував.' },
+  { n: 'Кореляція замість причинності', r: 'Хто ввімкнув пуші, утримується вдвічі краще. Значить, пуші вдвічі підвищують утримання.', why: 'Пуші вмикають і так більш залучені. Причинність перевіряють A/B-тестом або holdout-групою.', c: 'Пуші ввімкнули випадковій половині користувачів, друга – holdout. Утримання вище на 4 п.п.' },
 ];
 
 const EVENTS = [
@@ -352,7 +352,7 @@ function playCheatOnline() {
   let mono = false;
   if (SLOTS[s.slot].every((pos) => st.streets[pos].owner === st.cur) && !p.monos.includes(s.d)) { p.monos.push(s.d); addCash(p, REWARD.monopoly, `монополія на домен «${DOMAINS[s.d].name}»`); mono = true; }
   st.cheat = { by: st.cur, k, pos: p.pos, topic: s.topic, options, accuser: null, done: null, gain, fine: inv ? REWARD.cheatFine * 2 : REWARD.cheatFine };
-  st.lastClaim = { by: st.cur, pos: p.pos, topic: s.topic, cheat: true };
+  st.lastClaim = { by: st.cur, pos: p.pos, topic: s.topic, cheat: true, rep: CHEATS[k].r };
   const right = t.type === 'num' ? N(t.ans) : t.options.find((o) => o.ok).text;
   st.result = { ok: true, timeout: false, gain, shown: right, halved: st.halved, claim: p.pos, royalty: null, mono, cheat: true };
   st.phase = 'result'; save(); render();
@@ -461,7 +461,7 @@ function sendAnswer(raw) {
     addCash(p, gain, `правильна відповідь на «${s.topic}»${st.invest ? ' зі ставкою' : ''}`);
     if (st.mode === 'free') {
       s.owner = st.cur;
-      st.lastClaim = { by: st.cur, pos: p.pos, topic: s.topic, cheat: false };
+      st.lastClaim = { by: st.cur, pos: p.pos, topic: s.topic, cheat: false, rep: CHEATS[R.int(0, CHEATS.length - 1)].c };
       const slotOwned = SLOTS[s.slot].every((pos) => st.streets[pos].owner === st.cur);
       if (slotOwned && !p.monos.includes(s.d)) { p.monos.push(s.d); addCash(p, REWARD.monopoly, `монополія на домен «${DOMAINS[s.d].name}»`); }
     }
@@ -742,7 +742,7 @@ function renderAction() {
     case 'roll':
     case 'rolling':
     case 'moving':
-      return `${noteHTML(st.msg)}${st.online ? (st.lastClaim && st.phase === 'roll' && st.lastClaim.by !== st.cur ? `<div class="suspect">${badge('cheat', 'red')}<div><b>Перевірити звіт ${esc(st.players[st.lastClaim.by].name)}?</b><p>Вулицю «${esc(st.lastClaim.topic)}» щойно зайняли. Якщо там чит-карта – викривай. Якщо звіт чесний – ${USD(REWARD.falseAlarm)} тобі.</p><button class="btn" onclick="act('exposeOpen')">Перевірити</button></div></div>` : '') : st.cheat && st.phase === 'roll' && st.cheat.by !== st.cur ? `<div class="suspect">${badge('cheat', 'red')}<div><b>Підозрілий звіт від ${esc(st.players[st.cheat.by].name)}</b><p>«${esc(CHEATS[st.cheat.k].r)}»</p><button class="btn" onclick="act('exposeOpen')">Викрити</button></div></div>` : ''}
+      return `${noteHTML(st.msg)}${st.online ? (st.lastClaim && st.phase === 'roll' && st.lastClaim.by !== st.cur ? `<div class="suspect">${badge('cheat', 'red')}<div><b>Звіт ${esc(st.players[st.lastClaim.by].name)} по «${esc(st.lastClaim.topic)}»</b><p class="rep">«${esc(st.lastClaim.rep || '')}»</p><p>Бачиш порушення – перевіряй. Якщо звіт чесний, заплатиш ${USD(-REWARD.falseAlarm)}.</p><button class="btn" onclick="act('exposeOpen')">Перевірити</button></div></div>` : '') : st.cheat && st.phase === 'roll' && st.cheat.by !== st.cur ? `<div class="suspect">${badge('cheat', 'red')}<div><b>Підозрілий звіт від ${esc(st.players[st.cheat.by].name)}</b><p>«${esc(CHEATS[st.cheat.k].r)}»</p><button class="btn" onclick="act('exposeOpen')">Викрити</button></div></div>` : ''}
         <p class="muted yourturn">${esc(p.name)}, твій хід.</p>
         <button class="btn primary accent" ${st.phase !== 'roll' ? 'disabled' : ''} onclick="act('roll')">${st.phase === 'rolling' ? 'Кубики котяться…' : 'Кинути кубики'}</button>
         <p class="hint kbd">Пробіл або Enter – кинути</p>`;
@@ -815,7 +815,7 @@ function renderAction() {
         const card = CHEATS[st.cheat.k];
         return `<div class="msghead">${badge('cheat', 'red', 'big')}<h2>Звіт здано</h2></div>
         <div class="report"><small>Твій звіт по «${esc(st.cheat.topic)}» – бачиш лише ти</small><p>«${esc(card.r)}»</p></div>
-        <p>Для інших це правильна відповідь: вулиця твоя, +${USD(r.gain)}. Після твого ходу будь-хто може перевірити звіт.</p>
+        <p>Для інших це правильна відповідь: вулиця твоя, +${USD(r.gain)}. Інші бачать цей звіт і до наступного кидка можуть його перевірити.</p>
         <button class="btn primary" onclick="act('endTurn')">Далі</button>`;
       }
       const right = t.type === 'num' ? N(t.ans) : t.options.find((o) => o.ok).text;
@@ -826,6 +826,7 @@ function renderAction() {
           <div class="rt">Відповідь прийнято</div>
           <div class="amt" id="amt">+${USD(r.gain)}</div></div>
           <p>Вулиця «${esc(st.streets[r.claim].topic)}» тепер належить гравцю ${esc(who.name)}. Відповідь і розв'язання бачить лише ${esc(who.name)}.</p>
+          ${st.lastClaim && st.lastClaim.rep ? `<div class="report"><small>Звіт ${esc(who.name)} – перевірити можна до наступного кидка</small><p>«${esc(st.lastClaim.rep)}»</p></div>` : ''}
           ${r.royalty ? `<p class="muted">${esc(r.royalty.name)} отримує роялті +${USD(r.royalty.v)}.</p>` : ''}
           ${r.mono ? `<div class="note"><b>Монополія!</b> Усі вулиці домену – гравця ${esc(who.name)}: +${USD(REWARD.monopoly)}.</div>` : ''}
           <div class="recap"><span>Задача · ${esc(st.streets[r.claim].topic)}</span><p class="q">${esc(t.q)}</p>${vizHTML(t.viz)}</div>
@@ -842,6 +843,7 @@ function renderAction() {
           <div class="amt" id="amt">${r.gain > 0 ? '+' : ''}${USD(r.gain)}</div></div>
         <div class="ans ${r.ok ? 'good' : 'wrong'}"><i>${r.ok ? '✓' : '✕'}</i><div><span>Твоя відповідь</span><b>${esc(r.shown)}</b>${whyNot ? `<p class="whynot"><em>Чому ні:</em> ${esc(whyNot)}</p>` : ''}</div></div>
         ${r.ok ? '' : `<div class="ans good"><i>✓</i><div><span>Правильна відповідь</span><b>${esc(right)}</b></div></div>`}
+        ${st.online && r.claim != null && st.lastClaim && st.lastClaim.rep ? `<div class="report"><small>Твій звіт для інших – чесний</small><p>«${esc(st.lastClaim.rep)}»</p></div>` : ''}
         ${r.royalty ? `<p class="muted">${esc(r.royalty.name)} отримує роялті +${USD(r.royalty.v)}.</p>` : ''}
         ${r.halved ? '<p class="muted">Нагороду зменшено вдвічі через яму «Дублі подій у трекінгу».</p>' : ''}
         ${r.mono ? `<div class="note"><b>Монополія!</b> Усі вулиці домену твої: +${USD(REWARD.monopoly)}.</div>` : ''}
@@ -1149,7 +1151,7 @@ function rulesBody() {
       </div>
       <p class="rnote">Капітал може піти в мінус.</p>`;
     case 'events': return `<div class="rlist">
-      ${item('cheat', 'red', 'Чит-карта', 'Одна на старті, ще одну можна отримати в «Скарбниці». На вільній вулиці замість відповіді: вулиця твоя і +$5 000. До наступного кидка інший гравець може назвати, що не так у звіті: тоді шахрай повертає $5 000, платить $5 000 штрафу й втрачає вулицю, а викривач отримує +$3 000. Хибне звинувачення – –$2 000.', amt('+$5 000', 'good') + amt('–$10 000', 'bad'))}
+      ${item('cheat', 'red', 'Чит-карта', 'Одна на старті, ще одну можна отримати в «Скарбниці». На вільній вулиці замість відповіді: вулиця твоя і +$5 000. До наступного кидка інший гравець може назвати, що не так у звіті: тоді шахрай повертає $5 000, платить $5 000 штрафу й втрачає вулицю, а викривач отримує +$3 000. Хибне звинувачення – –$2 000. Онлайн чит прихований: кожна зайнята вулиця показує всім короткий звіт гравця. Чесний звіт коректний, звіт з чит-карти має порушення – помітив його, тисни «Перевірити».', amt('+$5 000', 'good') + amt('–$10 000', 'bad'))}
       ${item('chart', 's0', 'Квартальний звіт', 'Кожні 5 раундів (приблизно раз на коло): податок $1 000 за кожну вулицю, а найточніший аналітик кварталу отримує бонус.', amt('+$3 000', 'good'))}
       ${item('dice', 'red', 'Дублі', 'Дубль – ще один хід. Третій дубль поспіль – на аудит.')}
       ${item('pen', 's2', 'Як вводити відповідь', 'Число – так, як просить умова. Пробіли, $ і % не важать, кома й крапка однакові.')}
